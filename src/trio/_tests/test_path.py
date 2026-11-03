@@ -154,6 +154,22 @@ async def test_async_methods_rewrap(method_name: str) -> None:
     assert str(result) == str(async_result)
 
 
+async def test_samefile(tmp_path: pathlib.Path) -> None:
+    this = tmp_path / "this"
+    this.write_text("contents")
+    hardlink = tmp_path / "hardlink"
+    os.link(this, hardlink)
+    different = tmp_path / "different"
+    different.write_text("contents")
+
+    path = trio.Path(this)
+    for convert in (pathlib.Path, trio.Path, str):
+        assert await path.samefile(convert(this))
+        assert await path.samefile(convert(hardlink))
+        assert not await path.samefile(convert(different))
+        assert await trio.Path(hardlink).samefile(convert(this))
+
+
 def test_forward_methods_rewrap(path: trio.Path, tmp_path: pathlib.Path) -> None:
     with_name = path.with_name("foo")
     with_suffix = path.with_suffix(".py")
