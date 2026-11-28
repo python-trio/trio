@@ -96,24 +96,32 @@ try:
     elif os.name == "nt":
         import msvcrt
 
-        # This isn't exported or documented, but it's also not
-        # underscore-prefixed, and seems kosher to use. The asyncio docs
-        # for 3.5 included an example that imported socketpair from
-        # windows_utils (before socket.socketpair existed on Windows), and
-        # when asyncio.windows_utils.socketpair was removed in 3.7, the
-        # removal was mentioned in the release notes.
-        from asyncio.windows_utils import pipe as windows_pipe
-
         from .._windows_pipes import PipeReceiveStream, PipeSendStream
+
+        def _windows_pipe(*, overlapped: tuple[bool, bool]) -> tuple[int, int]:
+            # This isn't exported or documented, but it's also not
+            # underscore-prefixed, and seems kosher to use. The asyncio docs
+            # for 3.5 included an example that imported socketpair from
+            # windows_utils (before socket.socketpair existed on Windows), and
+            # when asyncio.windows_utils.socketpair was removed in 3.7, the
+            # removal was mentioned in the release notes.
+            #
+            # Imported lazily on purpose: `import asyncio.windows_utils` first
+            # executes asyncio/__init__.py, which drags in the whole asyncio
+            # package (about 10% of `import trio`) on Windows even though trio
+            # never uses it.
+            from asyncio.windows_utils import pipe
+
+            return pipe(overlapped=overlapped)
 
         def create_pipe_to_child_stdin() -> tuple[PipeSendStream, int]:
             # for stdin, we want the write end (our end) to use overlapped I/O
-            rh, wh = windows_pipe(overlapped=(False, True))
+            rh, wh = _windows_pipe(overlapped=(False, True))
             return PipeSendStream(wh), msvcrt.open_osfhandle(rh, os.O_RDONLY)
 
         def create_pipe_from_child_output() -> tuple[PipeReceiveStream, int]:
             # for stdout/err, it's the read end that's overlapped
-            rh, wh = windows_pipe(overlapped=(True, False))
+            rh, wh = _windows_pipe(overlapped=(True, False))
             return PipeReceiveStream(rh), msvcrt.open_osfhandle(wh, 0)
 
     else:  # pragma: no cover

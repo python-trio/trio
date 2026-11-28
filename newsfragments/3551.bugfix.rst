@@ -1,0 +1,1 @@
+``import trio`` no longer imports the whole :mod:`asyncio` package on Windows. Building subprocess pipes needs ``asyncio.windows_utils.pipe()``, but that is now imported on first use instead of at import time, which removes roughly 10% of trio's import time on Windows.
