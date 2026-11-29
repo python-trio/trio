@@ -294,6 +294,7 @@ def strip_some_escape_chars(buffer: bytearray) -> bytes:
     sys.platform == "win32",
     reason="Python doesn't support ConPTY, so we can't make the right environment for the REPL.",
 )
+@pytest.mark.filterwarnings(r"ignore:This process \(pid=.+\) is multi-threaded.*")
 def test_main_entrypoint() -> None:
     """
     Basic smoke test when running via the package __main__ entrypoint.
@@ -322,6 +323,7 @@ def test_main_entrypoint() -> None:
     sys.platform == "win32",
     reason="Python doesn't support ConPTY, so we can't make the right environment for the REPL.",
 )
+@pytest.mark.filterwarnings(r"ignore:This process \(pid=.+\) is multi-threaded.*")
 def test_repl_ki() -> None:
     pid, fd = start_repl()
 
