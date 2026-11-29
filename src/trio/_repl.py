@@ -22,7 +22,8 @@ except ImportError:
         from _pyrepl import commands, reader as r, readline
     except ImportError:
         print(
-            "Trio's REPL requires CPython 3.13+, PyPy, or installing pyrepl from PyPI."
+            "Trio's REPL requires CPython 3.13+, PyPy, or installing pyrepl "
+            "from PyPI (which, unfortunately, does not support Windows)."
         )
         exit(1)
 
@@ -80,6 +81,14 @@ class TrioInteractiveConsole(InteractiveConsole):
         # trio.from_thread.check_cancelled() has too long of a memory
 
 
+# You may wonder... why do we need to vendor all this? Unfortunately, pyrepl
+# sucks. Here's a few things that it does that sucks:
+#  - it doesn't handle multi-character keypresses in non-blocking mode. For
+#    example, alt+backspace on Windows puts 2 characters into the console and
+#    requires the combination to be read in order to know what to do.
+#    Unfortunately, pyrepl just says "hey I can't do anything!"
+#  - we want multiline_input but async, because signal handling. Any other way
+#    is significantly less fun to implement :D
 async def repl_input(reader: r.Reader | None, prompt: str) -> str:  # type: ignore[no-any-unimported]
     assert reader is not None
     reader.ps1 = prompt
@@ -87,11 +96,22 @@ async def repl_input(reader: r.Reader | None, prompt: str) -> str:  # type: igno
     try:
         reader.refresh()
         while not reader.finished:
-            if not reader.handle1(block=False):
+            if not (
+                reader.console.wait(timeout=0)
+                if CPYTHON_VENDOR
+                else reader.handle1(block=False)
+            ):
                 if sys.platform == "win32":  # TODO: test this line
-                    await trio.lowlevel.wait_readable(pyrepl.windows_console.InHandle)
+                    await trio.lowlevel.WaitForSingleObject(
+                        pyrepl.windows_console.InHandle
+                    )
                 else:
                     await trio.lowlevel.wait_readable(reader.console.input_fd)
+
+            if CPYTHON_VENDOR:
+                # "why isn't this before the wait?"
+                # handle1 will block even with block=False, unless input is ready
+                reader.handle1(block=False)
 
         if CPYTHON_VENDOR:
             return reader.get_unicode()  # type: ignore[no-any-return]
