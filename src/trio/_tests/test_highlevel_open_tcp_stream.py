@@ -3,7 +3,7 @@ from __future__ import annotations
 import socket
 import sys
 from socket import AddressFamily, SocketKind
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import attrs
 import pytest
@@ -20,6 +20,7 @@ from trio.socket import AF_INET, AF_INET6, IPPROTO_TCP, SOCK_STREAM, SocketType
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from trio._socket import _GetAddrInfoEntry
     from trio.testing import MockClock
 
 if sys.version_info < (3, 11):
@@ -60,7 +61,7 @@ def test_close_all() -> None:
 def test_reorder_for_rfc_6555_section_5_4() -> None:
     def fake4(
         i: int,
-    ) -> tuple[socket.AddressFamily, socket.SocketKind, int, str, tuple[str, int]]:
+    ) -> _GetAddrInfoEntry:
         return (
             AF_INET,
             SOCK_STREAM,
@@ -71,8 +72,14 @@ def test_reorder_for_rfc_6555_section_5_4() -> None:
 
     def fake6(
         i: int,
-    ) -> tuple[socket.AddressFamily, socket.SocketKind, int, str, tuple[str, int]]:
-        return (AF_INET6, SOCK_STREAM, IPPROTO_TCP, "", (f"::{i}", 80))
+    ) -> tuple[
+        Literal[AddressFamily.AF_INET6],
+        SocketKind,
+        int,
+        str,
+        tuple[str, int, int, int] | tuple[int, bytes],
+    ]:
+        return (AF_INET6, SOCK_STREAM, IPPROTO_TCP, "", (f"::{i}", 80, 0, 0))
 
     for fake in fake4, fake6:
         # No effect on homogeneous lists
@@ -281,21 +288,17 @@ class Scenario(trio.abc.SocketFactory, trio.abc.HostnameResolver):
         self.socket_count += 1
         return FakeSocket(self, family, type_, proto)
 
-    def _ip_to_gai_entry(self, ip: str) -> tuple[
-        AddressFamily,
-        SocketKind,
-        int,
-        str,
-        tuple[str, int, int, int] | tuple[str, int] | tuple[int, bytes],
-    ]:
-        sockaddr: tuple[str, int] | tuple[str, int, int, int] | tuple[int, bytes]
+    def _ip_to_gai_entry(self, ip: str) -> _GetAddrInfoEntry:
         if ":" in ip:
-            family = trio.socket.AF_INET6
-            sockaddr = (ip, self.port, 0, 0)
+            return (
+                trio.socket.AF_INET6,
+                SOCK_STREAM,
+                IPPROTO_TCP,
+                "",
+                (ip, self.port, 0, 0),
+            )
         else:
-            family = trio.socket.AF_INET
-            sockaddr = (ip, self.port)
-        return (family, SOCK_STREAM, IPPROTO_TCP, "", sockaddr)
+            return (trio.socket.AF_INET, SOCK_STREAM, IPPROTO_TCP, "", (ip, self.port))
 
     async def getaddrinfo(
         self,
@@ -305,15 +308,7 @@ class Scenario(trio.abc.SocketFactory, trio.abc.HostnameResolver):
         type: int = -1,
         proto: int = -1,
         flags: int = -1,
-    ) -> list[
-        tuple[
-            AddressFamily,
-            SocketKind,
-            int,
-            str,
-            tuple[str, int, int, int] | tuple[str, int] | tuple[int, bytes],
-        ]
-    ]:
+    ) -> list[_GetAddrInfoEntry]:
         assert host == b"test.example.com"
         assert port == self.port
         assert family == trio.socket.AF_UNSPEC
@@ -359,7 +354,7 @@ async def run_scenario(
     # If this is True, we require there to be an exception, and return
     #   (exception, scenario object)
     expect_error: tuple[type[BaseException], ...] | type[BaseException] = (),
-    happy_eyeballs_delay: float | None = 0.25,
+    happy_eyeballs_delay: float = 0.25,
     local_address: str | None = None,
 ) -> tuple[SocketType, Scenario] | tuple[BaseException, Scenario]:
     supported_families = set()
@@ -492,26 +487,30 @@ async def test_custom_delay(autojump_clock: MockClock) -> None:
     }
 
 
-async def test_none_default(autojump_clock: MockClock) -> None:
-    """Copy of test_basic_fallthrough, but specifying the delay =None"""
-    sock, scenario = await run_scenario(
-        80,
-        [
-            ("1.1.1.1", 1, "success"),
-            ("2.2.2.2", 1, "success"),
-            ("3.3.3.3", 0.2, "success"),
-        ],
-        happy_eyeballs_delay=None,
-    )
-    assert isinstance(sock, FakeSocket)
-    assert sock.ip == "3.3.3.3"
-    # current time is default time + default time + connection time
-    assert trio.current_time() == (0.250 + 0.250 + 0.2)
-    assert scenario.connect_times == {
-        "1.1.1.1": 0,
-        "2.2.2.2": 0.250,
-        "3.3.3.3": 0.500,
-    }
+async def test_none_happy_eyeballs_delay(autojump_clock: MockClock) -> None:
+    with pytest.deprecated_call():
+        await run_scenario(
+            80,
+            [
+                ("1.1.1.1", 1, "success"),
+                ("2.2.2.2", 1, "success"),
+                ("3.3.3.3", 0.2, "success"),
+            ],
+            happy_eyeballs_delay=None,  # type: ignore[arg-type]
+        )
+
+
+async def test_happy_eyeballs_nan_delay() -> None:
+    with pytest.raises(ValueError, match=r"^happy eyeballs delay must not be NaN$"):
+        await run_scenario(
+            80,
+            [
+                ("1.1.1.1", 1, "success"),
+                ("2.2.2.2", 1, "success"),
+                ("3.3.3.3", 0.2, "success"),
+            ],
+            happy_eyeballs_delay=float("nan"),
+        )
 
 
 async def test_custom_errors_expedite(autojump_clock: MockClock) -> None:

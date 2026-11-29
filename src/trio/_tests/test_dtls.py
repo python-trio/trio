@@ -8,13 +8,13 @@ from typing import TYPE_CHECKING, NoReturn
 import attrs
 import pytest
 
-from trio._tests.pytest_plugin import skip_if_optional_else_raise
+from trio._tests.pytest_plugin import maybe_ignore_import_error
 
 try:
     import trustme
     from OpenSSL import SSL
 except ImportError as error:
-    skip_if_optional_else_raise(error)
+    maybe_ignore_import_error(error)
 
 
 import trio
@@ -705,6 +705,15 @@ async def test_initial_retransmit_timeout_configuration(
                 await channel.do_handshake(initial_retransmit_timeout=t)
                 after = trio.current_time()
                 assert after - before == t
+
+        with pytest.raises(ValueError, match=r"^timeout must not be NaN$"):
+            with endpoint() as client:
+                before = trio.current_time()
+                blackholed = True
+                channel = client.connect(address, client_ctx_fn())
+                await channel.do_handshake(initial_retransmit_timeout=float("nan"))
+        after = trio.current_time()
+        assert after - before == 0
 
 
 async def test_explicit_tiny_mtu_is_respected(

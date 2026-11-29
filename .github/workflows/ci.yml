@@ -168,7 +168,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.14t']
+        python: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.14t', '3.15', '3.15t']
         arch: ['x86', 'x64']
         lsp: ['']
         lsp_extract_file: ['']
@@ -223,6 +223,7 @@ jobs:
         env:
           LSP: '${{ matrix.lsp }}'
           LSP_EXTRACT_FILE: '${{ matrix.lsp_extract_file }}'
+          SKIP_SSL_INSTALLATION: "${{ matrix.arch == 'x86' && 1 || 0 }}"
       - if: always()
         uses: codecov/codecov-action@v7
         with:
@@ -242,7 +243,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ['pypy-3.11', '3.10', '3.11', '3.12', '3.13', '3.14', '3.14t']
+        python: ['pypy-3.11', '3.10', '3.11', '3.12', '3.13', '3.14', '3.14t', '3.15', '3.15t']
         check_formatting: ['0']
         no_test_requirements: ['0']
         extra_name: ['']
@@ -321,7 +322,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ['pypy-3.11', '3.10', '3.11', '3.12', '3.13', '3.14', '3.14t']
+        python: ['pypy-3.11', '3.10', '3.11', '3.12', '3.13', '3.14', '3.14t', '3.15', '3.15t']
     continue-on-error: >-
       ${{
         (
@@ -421,7 +422,7 @@ jobs:
           # TODO: technically we should pin cython versions
           - python: '3.10'
             cython: '>=3'
-          - python: '3.14'
+          - python: '3.15'
             cython: '>=3'
     steps:
       - name: Retrieve the project source from an sdist inside the GHA artifact
@@ -473,6 +474,20 @@ jobs:
           flags: Cython,${{ steps.get-version.outputs.version }}
           fail_ci_if_error: true
 
+  zizmor:
+    name: Run zizmor 🌈
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write # Required for upload-sarif (used by zizmor-action) to upload SARIF files.
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run zizmor 🌈
+        uses: zizmorcore/zizmor-action@v0.6.1
+
   # https://github.com/marketplace/actions/alls-green#why
   check:  # This job does nothing and is only used for the branch protection
 
@@ -485,6 +500,7 @@ jobs:
       - macOS
       - Alpine
       - Cython
+      - zizmor
 
     runs-on: ubuntu-latest
 
