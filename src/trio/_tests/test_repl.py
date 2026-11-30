@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import signal
 import sys
-from typing import TYPE_CHECKING, Protocol, NoReturn
+from typing import TYPE_CHECKING, NoReturn, Protocol
 
 import pytest
 
