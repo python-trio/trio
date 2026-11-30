@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import signal
 import sys
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, NoReturn
 
 import pytest
 
@@ -246,15 +246,15 @@ async def test_ki_capture(
     first = True
     looped = False
 
-    async def repl_input(reader: object, prompt: object) -> str:
+    async def repl_input(reader: object, prompt: object) -> NoReturn:
         nonlocal first, looped
         if first:
             first = False
             signal.raise_signal(signal.SIGINT)  # this person hit ctrl+c
-            return "unused"
         else:
             looped = True
             raise EOFError from None
+        raise NotImplementedError
 
     monkeypatch.setattr(trio._repl, "repl_input", repl_input)
     await trio._repl.run_repl(console, None)
@@ -272,7 +272,10 @@ def test_trio_repl_runs_repl(
 ) -> None:
     # ideally we could just run `python -m trio`, but it's annoying to set up
     # the environment for that. so, we can just use a mock :/
-    monkeypatch.setattr(trio._repl.readline, "_get_reader", lambda: object())
+    class FakeReader:
+        pass
+
+    monkeypatch.setattr(trio._repl.readline, "_get_reader", lambda: FakeReader())
 
     repl_input = build_repl_input(
         [
