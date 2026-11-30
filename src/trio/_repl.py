@@ -22,7 +22,7 @@ except ImportError:
         from _pyrepl import commands, reader as r, readline
     except ImportError:
         print(
-            "Trio's REPL requires CPython 3.13+, PyPy, or installing pyrepl "
+            "trio's REPL requires CPython 3.13+, PyPy, or installing pyrepl "
             "from PyPI (which, unfortunately, does not support Windows)."
         )
         exit(1)
@@ -89,7 +89,14 @@ class TrioInteractiveConsole(InteractiveConsole):
 #    Unfortunately, pyrepl just says "hey I can't do anything!"
 #  - we want multiline_input but async, because signal handling. Any other way
 #    is significantly less fun to implement :D
-async def repl_input(reader: r.Reader | None, prompt: str) -> str:  # type: ignore[no-any-unimported]
+#
+# Additionally, this is (IMO) hard to test, since it's challenging to
+# reconstruct interactive shell sessions (for instance ConPTY is not easily
+# available in Python). In combination with the fact this isn't the most
+# critical portion of trio code, we have a `# pragma: no cover` here.
+async def repl_input(  # type: ignore[no-any-unimported]
+    reader: r.Reader | None, prompt: str
+) -> str:  # pragma: no cover
     assert reader is not None
     reader.ps1 = prompt
     reader.prepare()
@@ -101,7 +108,7 @@ async def repl_input(reader: r.Reader | None, prompt: str) -> str:  # type: igno
                 if CPYTHON_VENDOR
                 else reader.handle1(block=False)
             ):
-                if sys.platform == "win32":  # TODO: test this line
+                if sys.platform == "win32":
                     await trio.lowlevel.WaitForSingleObject(
                         pyrepl.windows_console.InHandle
                     )
@@ -152,7 +159,7 @@ async def run_repl(console: TrioInteractiveConsole, reader: r.Reader | None) -> 
                 break
             else:
                 more = await trio.to_thread.run_sync(console.push, line)
-        except KeyboardInterrupt:  # TODO: test this line
+        except KeyboardInterrupt:
             console.write("\nKeyboardInterrupt\n")
             console.resetbuffer()
             more = 0
@@ -170,16 +177,13 @@ def main(original_locals: dict[str, object]) -> None:
     }:
         repl_locals[key] = original_locals[key]
 
-    # This call also registers all necessary signal handlers.
-    # Otherwise, we would not be able to run `readline` in a child
-    # thread.
     reader = readline._get_reader()
 
     if not CPYTHON_VENDOR:
         # The default `interrupt` command finishes the console, which
         # adds an extra newline. Unforgivable!
         class interrupt(commands.FinishCommand):  # type: ignore[misc,no-any-unimported]
-            def do(self) -> None:  # TODO: test this line
+            def do(self) -> None:  # pragma: no cover
                 raise_signal(SIGINT)
 
         reader.commands["interrupt"] = interrupt

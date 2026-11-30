@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import signal
 import sys
 from typing import TYPE_CHECKING, Protocol
 
@@ -236,3 +237,51 @@ async def test_base_exception_capture_from_coroutine(
     assert "_threads.py" not in err
     assert "_repl.py" not in err
     assert "AFTER BaseException" in out
+
+
+async def test_ki_capture(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    console = trio._repl.TrioInteractiveConsole()
+    first = True
+    looped = False
+
+    async def repl_input(reader: object, prompt: object) -> str:
+        nonlocal first, looped
+        if first:
+            first = False
+            signal.raise_signal(signal.SIGINT)  # this person hit ctrl+c
+            return "unused"
+        else:
+            looped = True
+            raise EOFError from None
+
+    monkeypatch.setattr(trio._repl, "repl_input", repl_input)
+    await trio._repl.run_repl(console, None)
+
+    _out, err = capsys.readouterr()
+    assert "KeyboardInterrupt" in err
+    assert looped
+
+
+EXAMPLE_LOCALS = locals()
+
+
+def test_trio_repl_runs_repl(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # ideally we could just run `python -m trio`, but it's annoying to set up
+    # the environment for that. so, we can just use a mock :/
+    monkeypatch.setattr(trio._repl.readline, "_get_reader", lambda: object())
+
+    repl_input = build_repl_input(
+        [
+            "trio.sleep",
+        ],
+    )
+    monkeypatch.setattr(trio._repl, "repl_input", repl_input)
+
+    trio._repl.main(EXAMPLE_LOCALS)
+    out, err = capsys.readouterr()
+    assert "import trio" in err
+    assert "function sleep" in out
