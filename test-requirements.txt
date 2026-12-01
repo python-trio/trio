@@ -149,6 +149,8 @@ pylint==4.1.5
     # via -r test-requirements.in
 pyopenssl==26.4.0
     # via -r test-requirements.in
+pyrepl==0.11.4 ; python_full_version < '3.13' and implementation_name != 'pypy'
+    # via -r test-requirements.in
 pyright==1.1.414
     # via -r test-requirements.in
 pytest==9.2.0
