@@ -530,11 +530,10 @@ async def test_as_safe_channel_genexit_finally() -> None:
                 assert i == 1
                 raise TypeError("iterator")
 
-        assert g.value.__notes__ == [
-            "Encountered exception during cleanup of generator object, as "
-            "well as exception in the contextmanager body - unable to unwrap."
-        ]
-
+    assert g.value.__notes__ == [
+        "Encountered exception during cleanup of generator object, as "
+        "well as exception in the contextmanager body - unable to unwrap."
+    ]
     assert events == ["GeneratorExit()", "finally"]
 
 
