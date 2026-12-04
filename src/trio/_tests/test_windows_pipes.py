@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 from typing import TYPE_CHECKING
 
@@ -16,10 +17,53 @@ assert (  # Skip type checking when not on Windows
 )
 
 if sys.platform == "win32":
+    import msvcrt
     from asyncio.windows_utils import pipe
 
-    from .._core._windows_cffi import _handle, kernel32
-    from .._windows_pipes import PipeReceiveStream, PipeSendStream
+    import cffi
+
+    from .._core._windows_cffi import CData, _handle, kernel32
+    from .._windows_pipes import PipeReceiveStream, PipeSendStream, create_pipe
+
+    # Ask the kernel whether a handle really was opened with FILE_FLAG_OVERLAPPED.
+    # Behaviour cannot tell us: whenever data is already available, both kinds of
+    # handle complete synchronously, so `pending` / GetLastError look identical.
+    _nt_ffi = cffi.FFI()
+    _nt_ffi.cdef(
+        """
+        typedef int NTSTATUS;
+        typedef unsigned long ULONG;
+        typedef void *PVOID;
+        typedef uintptr_t ULONG_PTR;
+        typedef void *HANDLE;
+        typedef struct {
+            union { NTSTATUS Status; PVOID Pointer; } u;
+            ULONG_PTR Information;
+        } IO_STATUS_BLOCK, *PIO_STATUS_BLOCK;
+        typedef struct { ULONG Mode; } FILE_MODE_INFORMATION,
+                *PFILE_MODE_INFORMATION;
+        NTSTATUS NtQueryInformationFile(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, ULONG);
+        """,
+    )
+    _ntdll = _nt_ffi.dlopen("ntdll.dll")
+    _FILE_MODE_INFORMATION = 16
+    _FILE_SYNCHRONOUS_IO = 0x10 | 0x20
+
+    def _is_overlapped(handle: int | CData) -> bool:
+        """True if *handle* was opened for overlapped I/O."""
+        iosb = _nt_ffi.new("IO_STATUS_BLOCK *")
+        info = _nt_ffi.new("FILE_MODE_INFORMATION *")
+        # cffi resolves both the function and the struct field from the cdef
+        # above, so mypy cannot see either one.
+        status = _ntdll.NtQueryInformationFile(  # type: ignore[attr-defined]
+            _nt_ffi.cast("HANDLE", handle),
+            iosb,
+            info,
+            _nt_ffi.sizeof("FILE_MODE_INFORMATION"),
+            _FILE_MODE_INFORMATION,
+        )
+        assert status == 0, f"NtQueryInformationFile failed: {status:#x}"
+        return not (info.Mode & _FILE_SYNCHRONOUS_IO)  # type: ignore[attr-defined]
 
 
 async def make_pipe() -> tuple[PipeSendStream, PipeReceiveStream]:
@@ -110,3 +154,79 @@ async def test_pipe_fully() -> None:
     # passing make_clogged_pipe tests wait_send_all_might_not_block, and we
     # can't implement that on Windows
     await check_one_way_stream(make_pipe, None)
+
+
+def test_create_pipe_returns_int_handles() -> None:
+    # _HandleHolder and msvcrt.open_osfhandle both require plain ints.
+    h1, h2 = create_pipe(overlapped=(False, False))
+    try:
+        assert isinstance(h1, int)
+        assert isinstance(h2, int)
+    finally:
+        kernel32.CloseHandle(_handle(h1))
+        kernel32.CloseHandle(_handle(h2))
+
+
+@pytest.mark.parametrize(
+    "overlapped",
+    [(True, True), (True, False), (False, True), (False, False)],
+)
+def test_create_pipe_overlapped_flags(
+    overlapped: tuple[bool, bool],
+) -> None:
+    reference1, reference2 = pipe(overlapped=overlapped)
+    try:
+        expected = (_is_overlapped(reference1), _is_overlapped(reference2))
+    finally:
+        kernel32.CloseHandle(_handle(reference1))
+        kernel32.CloseHandle(_handle(reference2))
+
+    h1, h2 = create_pipe(overlapped=overlapped)
+    try:
+        assert (_is_overlapped(h1), _is_overlapped(h2)) == expected == overlapped
+    finally:
+        kernel32.CloseHandle(_handle(h1))
+        kernel32.CloseHandle(_handle(h2))
+
+
+async def test_create_pipe_send_end() -> None:
+    # The stdin wiring: the non-overlapped end becomes a plain fd for the child,
+    # the overlapped end is the one trio writes to.
+    read_handle, write_handle = create_pipe(overlapped=(False, True))
+    read_fd = msvcrt.open_osfhandle(read_handle, os.O_RDONLY)
+    stream = PipeSendStream(write_handle)
+    try:
+        await stream.send_all(b"hello")
+        await stream.aclose()
+        assert os.read(read_fd, 64) == b"hello"
+    finally:
+        os.close(read_fd)
+
+
+async def test_create_pipe_receive_end() -> None:
+    # The stdout/stderr wiring: the non-overlapped end is the child's, the
+    # overlapped end is the one trio reads from.
+    read_handle, write_handle = create_pipe(overlapped=(True, False))
+    write_fd = msvcrt.open_osfhandle(write_handle, 0)
+    stream = PipeReceiveStream(read_handle)
+    try:
+        os.write(write_fd, b"hello")
+        assert await stream.receive_some(64) == b"hello"
+    finally:
+        os.close(write_fd)
+        await stream.aclose()
+
+
+async def test_create_pipe_eof_when_writer_closes() -> None:
+    read_handle, write_handle = create_pipe(overlapped=(True, False))
+    write_fd = msvcrt.open_osfhandle(write_handle, 0)
+    stream = PipeReceiveStream(read_handle)
+    try:
+        os.close(write_fd)
+        write_fd = -1
+        # Closing the writer is EOF, not an error.
+        assert await stream.receive_some(64) == b""
+    finally:
+        if write_fd >= 0:
+            os.close(write_fd)
+        await stream.aclose()
