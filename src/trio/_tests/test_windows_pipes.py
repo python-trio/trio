@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+
+import trio
 
 from .. import _core
 from ..testing import check_one_way_stream, wait_all_tasks_blocked
@@ -18,7 +22,6 @@ assert (  # Skip type checking when not on Windows
 
 if sys.platform == "win32":
     import msvcrt
-    from asyncio.windows_utils import pipe
 
     import cffi
 
@@ -68,7 +71,7 @@ if sys.platform == "win32":
 
 async def make_pipe() -> tuple[PipeSendStream, PipeReceiveStream]:
     """Makes a new pair of pipes."""
-    r, w = pipe()
+    r, w = create_pipe(overlapped=(True, True))
     return PipeSendStream(w), PipeReceiveStream(r)
 
 
@@ -81,7 +84,7 @@ def test_pipe_typecheck() -> None:
 
 async def test_pipe_error_on_close() -> None:
     # Make sure we correctly handle a failure from kernel32.CloseHandle
-    r, w = pipe()
+    r, w = create_pipe(overlapped=(True, True))
 
     send_stream = PipeSendStream(w)
     receive_stream = PipeReceiveStream(r)
@@ -174,16 +177,9 @@ def test_create_pipe_returns_int_handles() -> None:
 def test_create_pipe_overlapped_flags(
     overlapped: tuple[bool, bool],
 ) -> None:
-    reference1, reference2 = pipe(overlapped=overlapped)
-    try:
-        expected = (_is_overlapped(reference1), _is_overlapped(reference2))
-    finally:
-        kernel32.CloseHandle(_handle(reference1))
-        kernel32.CloseHandle(_handle(reference2))
-
     h1, h2 = create_pipe(overlapped=overlapped)
     try:
-        assert (_is_overlapped(h1), _is_overlapped(h2)) == expected == overlapped
+        assert (_is_overlapped(h1), _is_overlapped(h2)) == overlapped
     finally:
         kernel32.CloseHandle(_handle(h1))
         kernel32.CloseHandle(_handle(h2))
@@ -230,3 +226,25 @@ async def test_create_pipe_eof_when_writer_closes() -> None:
         if write_fd >= 0:
             os.close(write_fd)
         await stream.aclose()
+
+
+def test_import_trio_does_not_import_asyncio() -> None:
+    # Regression test for #3551: trio used to reach into asyncio.windows_utils
+    # for its subprocess pipes, which dragged all of asyncio (and with it
+    # logging, concurrent.futures, ssl, ...) into every `import trio` on Windows.
+    #
+    # This has to run in a subprocess: importing trio here would be a no-op, and
+    # pytest has usually imported asyncio itself by now.
+    code = (
+        "import sys, trio\n"
+        "leftovers = sorted(\n"
+        "    name for name in sys.modules"
+        " if name == 'asyncio' or name.startswith('asyncio.')\n"
+        ")\n"
+        "assert not leftovers, leftovers\n"
+    )
+    env = dict(os.environ)
+    # Make the child import *this* checkout, not some other installed copy.
+    trio_root = str(Path(trio.__file__).parent.parent)
+    env["PYTHONPATH"] = os.pathsep.join([trio_root, env.get("PYTHONPATH", "")])
+    subprocess.run([sys.executable, "-c", code], check=True, env=env)

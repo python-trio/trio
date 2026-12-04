@@ -184,9 +184,10 @@ async def test_readinto_overlapped() -> None:
 @contextmanager
 def pipe_with_overlapped_read() -> Generator[tuple[BufferedWriter, int], None, None]:
     import msvcrt
-    from asyncio.windows_utils import pipe
 
-    read_handle, write_handle = pipe(overlapped=(True, False))
+    from ..._windows_pipes import create_pipe
+
+    read_handle, write_handle = create_pipe(overlapped=(True, False))
     try:
         write_fd = msvcrt.open_osfhandle(write_handle, 0)
         yield os.fdopen(write_fd, "wb", closefd=False), read_handle
