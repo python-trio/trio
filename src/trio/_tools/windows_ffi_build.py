@@ -76,6 +76,22 @@ HANDLE CreateFileW(
   HANDLE                hTemplateFile
 );
 
+HANDLE CreateNamedPipeW(
+  LPCWSTR               lpName,
+  DWORD                 dwOpenMode,
+  DWORD                 dwPipeMode,
+  DWORD                 nMaxInstances,
+  DWORD                 nOutBufferSize,
+  DWORD                 nInBufferSize,
+  DWORD                 nDefaultTimeOut,
+  LPSECURITY_ATTRIBUTES lpSecurityAttributes
+);
+
+BOOL ConnectNamedPipe(
+  HANDLE       hNamedPipe,
+  LPOVERLAPPED lpOverlapped
+);
+
 BOOL WINAPI CloseHandle(
   _In_ HANDLE hObject
 );
