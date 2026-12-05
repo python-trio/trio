@@ -50,9 +50,6 @@ if TYPE_CHECKING:
         Generator,
     )
 
-if sys.version_info < (3, 11):
-    from exceptiongroup import BaseExceptionGroup, ExceptionGroup
-
 
 T = TypeVar("T")
 
@@ -2951,17 +2948,6 @@ async def test_internal_error_old_nursery_multiple_tasks() -> None:
     assert pytest.RaisesGroup(ValueError, ValueError).matches(excinfo.value.__cause__)
 
 
-if sys.version_info >= (3, 11):
-
-    def no_other_refs() -> list[object]:
-        return []
-
-else:
-
-    def no_other_refs() -> list[object]:
-        return [sys._getframe(1)]
-
-
 @pytest.mark.skipif(
     sys.implementation.name != "cpython",
     reason="Only makes sense with refcounting GC",
@@ -2996,7 +2982,7 @@ async def test_ki_protection_doesnt_leave_cyclic_garbage() -> None:
         exc = excs.exceptions[0]
 
     assert isinstance(exc, MyException)
-    assert gc.get_referrers(exc) == no_other_refs()
+    assert gc.get_referrers(exc) == []
 
 
 def test_context_run_tb_frames() -> None:

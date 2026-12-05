@@ -66,7 +66,7 @@ async def open_ssl_over_tcp_stream(
     if ssl_context is None:
         ssl_context = ssl.create_default_context()
 
-        if hasattr(ssl, "OP_IGNORE_UNEXPECTED_EOF"):
+        if hasattr(ssl, "OP_IGNORE_UNEXPECTED_EOF"):  # pragma: no branch
             ssl_context.options &= ~ssl.OP_IGNORE_UNEXPECTED_EOF
 
     return trio.SSLStream(

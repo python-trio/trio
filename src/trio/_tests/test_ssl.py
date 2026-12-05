@@ -72,7 +72,7 @@ TRIO_TEST_CA = trustme.CA()
 TRIO_TEST_1_CERT = TRIO_TEST_CA.issue_server_cert("trio-test-1.example.org")
 
 SERVER_CTX = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-if hasattr(ssl, "OP_IGNORE_UNEXPECTED_EOF"):
+if hasattr(ssl, "OP_IGNORE_UNEXPECTED_EOF"):  # pragma: no branch
     SERVER_CTX.options &= ~ssl.OP_IGNORE_UNEXPECTED_EOF
 
 TRIO_TEST_1_CERT.configure_cert(SERVER_CTX)
@@ -88,7 +88,7 @@ TRIO_TEST_1_CERT.configure_cert(SERVER_CTX)
 def client_ctx(request: pytest.FixtureRequest) -> ssl.SSLContext:
     ctx = ssl.create_default_context()
 
-    if hasattr(ssl, "OP_IGNORE_UNEXPECTED_EOF"):
+    if hasattr(ssl, "OP_IGNORE_UNEXPECTED_EOF"):  # pragma: no branch
         ctx.options &= ~ssl.OP_IGNORE_UNEXPECTED_EOF
 
     TRIO_TEST_CA.configure_trust(ctx)
@@ -817,8 +817,8 @@ async def test_wait_writable_calls_underlying_wait_writable() -> None:
 
 
 @pytest.mark.skipif(
-    os.name == "nt" and sys.version_info >= (3, 10),
-    reason="frequently fails on Windows + Python 3.10",
+    os.name == "nt" and sys.version_info >= (3, 11),
+    reason="frequently fails on Windows + Python 3.11",
 )
 async def test_checkpoints(client_ctx: SSLContext) -> None:
     async with ssl_echo_server(client_ctx) as s:

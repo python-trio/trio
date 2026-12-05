@@ -102,7 +102,8 @@ if _t.TYPE_CHECKING:
 else:
     try:
         IP_BIND_ADDRESS_NO_PORT  # noqa: B018  # "useless expression"
-    except NameError:
+    except NameError:  # pragma: no cover
+        # TODO: Test this line
         if sys.platform == "linux":
             IP_BIND_ADDRESS_NO_PORT = 24
 
