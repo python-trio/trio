@@ -21,11 +21,12 @@ assert (  # Skip type checking when not on Windows
 )
 
 if sys.platform == "win32":
+    import _overlapped
     import msvcrt
 
     import cffi
 
-    from .._core._windows_cffi import CData, _handle, kernel32
+    from .._core._windows_cffi import CData, ErrorCodes, _handle, kernel32
     from .._windows_pipes import PipeReceiveStream, PipeSendStream, create_pipe
 
     # Ask the kernel whether a handle really was opened with FILE_FLAG_OVERLAPPED.
@@ -80,6 +81,57 @@ def test_pipe_typecheck() -> None:
         PipeSendStream(1.0)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
         PipeReceiveStream(None)  # type: ignore[arg-type]
+
+
+def test_pipe_overlapped_state_machine() -> None:
+    """Body of CPython's test_windows_utils.PipeTests.test_pipe_overlapped.
+
+    This is the part the handle flags actually control: a read with no data
+    available must really go pending (ERROR_IO_PENDING), have no result yet
+    (ERROR_IO_INCOMPLETE), and then complete once the writer runs. Passing it
+    means the handles are wired up the way overlapped I/O expects, which is
+    what readinto_overlapped / write_overlapped rely on.
+
+    Ported from ``Lib/test/test_asyncio/test_windows_utils.py`` at 3.14.7
+    (commit 823f0323ee6ec1402088b73bce1a38473cac36dc), with the constants
+    taken from trio's own bindings instead of ``_winapi``.
+    """
+    read_handle, write_handle = create_pipe(overlapped=(True, True))
+    try:
+        reader = _overlapped.Overlapped()
+        assert not reader.pending
+        assert reader.error == 0
+
+        # Nothing has been written yet, so this must actually go pending.
+        reader.ReadFile(read_handle, 100)
+        assert reader.pending
+        assert reader.error == ErrorCodes.ERROR_IO_PENDING
+
+        # A pending operation has no result to hand back. The bracketed prefix
+        # is CPython's own formatting and is not localized, unlike strerror.
+        with pytest.raises(OSError, match=r"\[WinError 996\]") as excinfo:
+            reader.getresult()
+        assert excinfo.value.winerror == 996  # ERROR_IO_INCOMPLETE
+
+        writer = _overlapped.Overlapped()
+        assert not writer.pending
+        assert writer.error == 0
+        writer.WriteFile(write_handle, b"hello")
+        assert writer.error in (0, ErrorCodes.ERROR_IO_PENDING)
+
+        # Same 100 ms as CPython's version of this test.
+        assert (
+            kernel32.WaitForSingleObject(_handle(writer.event), 100)
+            == ErrorCodes.WAIT_OBJECT_0
+        )
+
+        assert not reader.pending
+        assert reader.error == 996
+        assert not writer.pending
+        assert reader.getresult() == b"hello"
+    finally:
+        kernel32.CloseHandle(_handle(read_handle))
+        kernel32.CloseHandle(_handle(write_handle))
 
 
 async def test_pipe_error_on_close() -> None:
