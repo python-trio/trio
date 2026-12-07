@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ssl
+import sys
 from typing import TYPE_CHECKING, NoReturn, TypeVar
 
 import trio
@@ -66,7 +67,7 @@ async def open_ssl_over_tcp_stream(
     if ssl_context is None:
         ssl_context = ssl.create_default_context()
 
-        if hasattr(ssl, "OP_IGNORE_UNEXPECTED_EOF"):
+        if sys.version_info < (3, 12) and hasattr(ssl, "OP_IGNORE_UNEXPECTED_EOF"):
             ssl_context.options &= ~ssl.OP_IGNORE_UNEXPECTED_EOF
 
     return trio.SSLStream(
