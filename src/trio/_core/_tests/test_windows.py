@@ -31,6 +31,7 @@ if on_windows:
         FileFlags,
         Handle,
         ffi,
+        get_winerror,
         kernel32,
         raise_winerror,
     )
@@ -83,6 +84,18 @@ def test_winerror(monkeypatch: pytest.MonkeyPatch) -> None:
     assert exc.value.strerror == "test error"
     assert exc.value.filename == "a/file"
     assert exc.value.filename2 == "b/file"
+
+    # Reading the code and then raising with that same code is immune to
+    # last-error being overwritten in between -- which is why callers that have
+    # to test the code first must pass it in rather than let raise_winerror()
+    # re-read it.
+    mock.return_value = (6, "the code we read")
+    code = get_winerror()
+    mock.return_value = (0, "something else overwrote last-error")
+    with pytest.raises(OSError, match=r"^\[WinError 6\]") as exc:
+        raise_winerror(code)
+    assert mock.call_args[0] == (6,)
+    assert exc.value.winerror == 6
 
 
 # The undocumented API that this is testing should be changed to stop using
@@ -171,9 +184,10 @@ async def test_readinto_overlapped() -> None:
 @contextmanager
 def pipe_with_overlapped_read() -> Generator[tuple[BufferedWriter, int], None, None]:
     import msvcrt
-    from asyncio.windows_utils import pipe
 
-    read_handle, write_handle = pipe(overlapped=(True, False))
+    from ..._windows_pipes import create_pipe
+
+    read_handle, write_handle = create_pipe(overlapped=(True, False))
     try:
         write_fd = msvcrt.open_osfhandle(write_handle, 0)
         yield os.fdopen(write_fd, "wb", closefd=False), read_handle

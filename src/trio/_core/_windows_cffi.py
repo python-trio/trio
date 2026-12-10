@@ -103,7 +103,7 @@ class _Kernel32(Protocol):
 
     def CreateFileW(
         self,
-        lpFileName: CData,
+        lpFileName: CData | str,
         dwDesiredAccess: FileFlags,
         dwShareMode: FileFlags,
         lpSecurityAttributes: AlwaysNull,
@@ -112,6 +112,26 @@ class _Kernel32(Protocol):
         hTemplateFile: AlwaysNull,
         /,
     ) -> Handle: ...
+
+    def CreateNamedPipeW(
+        self,
+        lpName: CData | str,
+        dwOpenMode: FileFlags,
+        dwPipeMode: int,
+        nMaxInstances: int,
+        nOutBufferSize: int,
+        nInBufferSize: int,
+        nDefaultTimeOut: int,
+        lpSecurityAttributes: AlwaysNull,
+        /,
+    ) -> Handle: ...
+
+    def ConnectNamedPipe(
+        self,
+        hNamedPipe: Handle,
+        lpOverlapped: CData | AlwaysNull,
+        /,
+    ) -> bool: ...
 
     def WaitForSingleObject(self, hHandle: Handle, dwMilliseconds: int, /) -> CData: ...
 
@@ -212,16 +232,21 @@ class ErrorCodes(enum.IntEnum):
     ERROR_IO_PENDING = 997
     ERROR_OPERATION_ABORTED = 995
     ERROR_ABANDONED_WAIT_0 = 735
+    ERROR_ACCESS_DENIED = 5
     ERROR_INVALID_HANDLE = 6
     ERROR_INVALID_PARAMETER = 87
     ERROR_NOT_FOUND = 1168
     ERROR_NOT_SOCKET = 10038
+    ERROR_PIPE_BUSY = 231
+    ERROR_PIPE_CONNECTED = 535
 
 
 class FileFlags(enum.IntFlag):
     GENERIC_READ = 0x80000000
+    GENERIC_WRITE = 0x40000000
     SYNCHRONIZE = 0x00100000
     FILE_FLAG_OVERLAPPED = 0x40000000
+    FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
     FILE_SHARE_READ = 1
     FILE_SHARE_WRITE = 2
     FILE_SHARE_DELETE = 4
@@ -230,6 +255,7 @@ class FileFlags(enum.IntFlag):
     OPEN_EXISTING = 3
     OPEN_ALWAYS = 4
     TRUNCATE_EXISTING = 5
+    PIPE_ACCESS_INBOUND = 0x00000001
 
 
 class AFDPollFlags(enum.IntFlag):
@@ -287,6 +313,24 @@ def _handle(obj: int | CData) -> Handle:
 def handle_array(count: int) -> HandleArray:
     """Make an array of handles."""
     return HandleArray(ffi.new(f"HANDLE[{count}]"))
+
+
+def get_winerror() -> int:
+    """Return the current Windows error code, without raising it.
+
+    Used where a ``FALSE`` return value is an expected outcome (e.g.
+    ``ConnectNamedPipe`` reporting ``ERROR_PIPE_CONNECTED``) and we only need
+    to distinguish it from a real failure.
+
+    Read it once and pass the result to ``raise_winerror(code)`` rather than
+    letting that re-read the thread's last-error: anything running in between
+    (a GC finalizer, an audit hook, another library) can overwrite it, and then
+    the raised ``OSError`` would carry a different code than the one tested.
+    """
+    err = ffi.getwinerror()  # type: ignore[attr-defined,unused-ignore]
+    if err is None:  # pragma: no cover
+        raise RuntimeError("No error set?")
+    return int(err[0])
 
 
 def raise_winerror(
