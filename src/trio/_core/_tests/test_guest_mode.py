@@ -17,6 +17,7 @@ from math import inf
 from typing import (
     TYPE_CHECKING,
     NoReturn,
+    TypeAlias,
     TypeVar,
     cast,
 )
@@ -32,8 +33,6 @@ from trio.abc import Clock, Instrument
 from .tutil import gc_collect_harder, restore_unraisablehook
 
 if TYPE_CHECKING:
-    from typing_extensions import TypeAlias
-
     from trio._channel import MemorySendChannel
 
 T = TypeVar("T")
@@ -264,6 +263,26 @@ def test_guest_mode_sniffio_integration() -> None:
         sniffio_library.name = None
 
 
+def test_guest_mode_trio_context_detection() -> None:
+    def check(thing: bool) -> None:
+        assert thing
+
+    assert not trio.lowlevel.in_trio_run()
+    assert not trio.lowlevel.in_trio_task()
+
+    async def trio_main(in_host: InHost) -> None:
+        for _ in range(2):
+            assert trio.lowlevel.in_trio_run()
+            assert trio.lowlevel.in_trio_task()
+
+            in_host(lambda: check(trio.lowlevel.in_trio_run()))
+            in_host(lambda: check(not trio.lowlevel.in_trio_task()))
+
+    trivial_guest_run(trio_main)
+    assert not trio.lowlevel.in_trio_run()
+    assert not trio.lowlevel.in_trio_task()
+
+
 def test_warn_set_wakeup_fd_overwrite() -> None:
     assert signal.set_wakeup_fd(-1) == -1
 
@@ -418,31 +437,34 @@ def test_guest_warns_if_abandoned() -> None:
         with pytest.raises(ZeroDivisionError):
             trivial_guest_run(abandoned_main)
 
-    with pytest.warns(RuntimeWarning, match="Trio guest run got abandoned"):
+    with pytest.warns(  # noqa: PT031
+        RuntimeWarning,
+        match="Trio guest run got abandoned",
+    ):
         do_abandoned_guest_run()
         gc_collect_harder()
 
-        # If you have problems some day figuring out what's holding onto a
-        # reference to the unrolled_run generator and making this test fail,
-        # then this might be useful to help track it down. (It assumes you
-        # also hack start_guest_run so that it does 'global W; W =
-        # weakref(unrolled_run_gen)'.)
-        #
-        # import gc
-        # print(trio._core._run.W)
-        # targets = [trio._core._run.W()]
-        # for i in range(15):
-        #     new_targets = []
-        #     for target in targets:
-        #         new_targets += gc.get_referrers(target)
-        #         new_targets.remove(targets)
-        #     print("#####################")
-        #     print(f"depth {i}: {len(new_targets)}")
-        #     print(new_targets)
-        #     targets = new_targets
+    # If you have problems some day figuring out what's holding onto a
+    # reference to the unrolled_run generator and making this test fail,
+    # then this might be useful to help track it down. (It assumes you
+    # also hack start_guest_run so that it does 'global W; W =
+    # weakref(unrolled_run_gen)'.)
+    #
+    # import gc
+    # print(trio._core._run.W)
+    # targets = [trio._core._run.W()]
+    # for i in range(15):
+    #     new_targets = []
+    #     for target in targets:
+    #         new_targets += gc.get_referrers(target)
+    #         new_targets.remove(targets)
+    #     print("#####################")
+    #     print(f"depth {i}: {len(new_targets)}")
+    #     print(new_targets)
+    #     targets = new_targets
 
-        with pytest.raises(RuntimeError):
-            trio.current_time()
+    with pytest.raises(RuntimeError):
+        trio.current_time()
 
 
 def aiotrio_run(
@@ -484,8 +506,8 @@ def aiotrio_run(
         return (await trio_done_fut).unwrap()
 
     try:
-        # can't use asyncio.run because that fails on Windows (3.8, x64, with
-        # Komodia LSP) and segfaults on Windows (3.9, x64, with Komodia LSP)
+        # can't use asyncio.run because that fails on Windows (3.10, x64, with
+        # Komodia LSP)
         return loop.run_until_complete(aio_main())
     finally:
         loop.close()
@@ -731,3 +753,24 @@ def test_guest_mode_asyncgens_garbage_collection() -> None:
     aiotrio_run(trio_main, host_uses_signal_set_wakeup_fd=True)
 
     assert record == {("asyncio", "asyncio", True), ("trio", "trio", True)}
+
+
+def test_notify_closing_after_events() -> None:
+    # inspired by wrong repro in https://github.com/python-trio/trio/pull/3502
+    # either the program should silently pass or wait_writable should fail.
+    pair = socket.socketpair()
+    for sock in pair:
+        sock.setblocking(False)
+
+    async def trio_main(in_host: InHost) -> None:
+        in_host(uh_oh)
+        with contextlib.suppress(trio.ClosedResourceError):
+            await trio.lowlevel.wait_writable(pair[0])  # blocks
+
+    def uh_oh() -> None:
+        # this will run after trio gets events but before they are processed
+        trio.lowlevel.notify_closing(pair[0])
+
+    trivial_guest_run(trio_main)
+    for sock in pair:
+        sock.close()

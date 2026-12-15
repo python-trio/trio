@@ -6,13 +6,10 @@ import signal
 import sys
 import threading
 import weakref
-from collections.abc import AsyncIterator, Iterator
-from typing import TYPE_CHECKING, Callable, TypeVar
+from typing import TYPE_CHECKING, Never, TypeVar
 
 import outcome
 import pytest
-
-from trio.testing import RaisesGroup
 
 from .tutil import gc_collect_harder
 
@@ -35,6 +32,7 @@ if TYPE_CHECKING:
         Generator,
         Iterator,
     )
+    from types import AsyncGeneratorType
 
     from ..._core import Abort, RaiseCancelT
 
@@ -164,8 +162,8 @@ async def test_generator_based_context_manager_throw() -> None:
 @pytest.mark.skipif(async_generator is None, reason="async_generator not installed")
 async def test_async_generator_agen_protection() -> None:
     @_core.enable_ki_protection
-    @async_generator  # type: ignore[misc] # untyped generator
-    async def agen_protected1() -> None:
+    @async_generator  # type: ignore[untyped-decorator]
+    async def agen_protected1() -> None:  # type: ignore[misc] # untyped generator
         assert _core.currently_ki_protected()
         try:
             await yield_()
@@ -173,8 +171,8 @@ async def test_async_generator_agen_protection() -> None:
             assert _core.currently_ki_protected()
 
     @_core.disable_ki_protection
-    @async_generator  # type: ignore[misc] # untyped generator
-    async def agen_unprotected1() -> None:
+    @async_generator  # type: ignore[untyped-decorator]
+    async def agen_unprotected1() -> None:  # type: ignore[misc] # untyped generator
         assert not _core.currently_ki_protected()
         try:
             await yield_()
@@ -182,18 +180,18 @@ async def test_async_generator_agen_protection() -> None:
             assert not _core.currently_ki_protected()
 
     # Swap the order of the decorators:
-    @async_generator  # type: ignore[misc] # untyped generator
+    @async_generator  # type: ignore[untyped-decorator]
     @_core.enable_ki_protection
-    async def agen_protected2() -> None:
+    async def agen_protected2() -> None:  # type: ignore[misc] # untyped generator
         assert _core.currently_ki_protected()
         try:
             await yield_()
         finally:
             assert _core.currently_ki_protected()
 
-    @async_generator  # type: ignore[misc] # untyped generator
+    @async_generator  # type: ignore[untyped-decorator]
     @_core.disable_ki_protection
-    async def agen_unprotected2() -> None:
+    async def agen_unprotected2() -> None:  # type: ignore[misc] # untyped generator
         assert not _core.currently_ki_protected()
         try:
             await yield_()
@@ -309,7 +307,7 @@ def test_ki_protection_works() -> None:
             nursery.start_soon(raiser, "r1", record_set)
 
     # raises inside a nursery, so the KeyboardInterrupt is wrapped in an ExceptionGroup
-    with RaisesGroup(KeyboardInterrupt):
+    with pytest.RaisesGroup(KeyboardInterrupt):
         _core.run(check_unprotected_kill)
     assert record_set == {"s1 ok", "s2 ok", "r1 raise ok"}
 
@@ -326,7 +324,7 @@ def test_ki_protection_works() -> None:
             # __aexit__ blocks, and then receives the KI
 
     # raises inside a nursery, so the KeyboardInterrupt is wrapped in an ExceptionGroup
-    with RaisesGroup(KeyboardInterrupt):
+    with pytest.RaisesGroup(KeyboardInterrupt):
         _core.run(check_protected_kill)
     assert record_set == {"s1 ok", "s2 ok", "r1 cancel ok"}
 
@@ -668,18 +666,17 @@ def _unprotected_gen_fn() -> Generator[None, None, None]:
     yield
 
 
-async def _consume_async_generator(agen: AsyncGenerator[None, None]) -> None:
+async def _consume_async_generator(agen: AsyncGeneratorType[object, Never]) -> None:
     try:
         with pytest.raises(StopAsyncIteration):
             while True:
-                await agen.asend(None)
+                await agen.asend(None)  # type: ignore[arg-type]
     finally:
         await agen.aclose()
 
 
-# Explicit .../"Any" is not allowed
-def _consume_function_for_coverage(  # type: ignore[misc]
-    fn: Callable[..., object],
+def _consume_function_for_coverage(
+    fn: Callable[[], object],
 ) -> None:
     result = fn()
     if inspect.isasyncgen(result):
@@ -688,7 +685,7 @@ def _consume_function_for_coverage(  # type: ignore[misc]
     assert inspect.isgenerator(result) or inspect.iscoroutine(result)
     with pytest.raises(StopIteration):
         while True:
-            result.send(None)
+            result.send(None)  # type: ignore[arg-type]
 
 
 def test_enable_disable_ki_protection_passes_on_inspect_flags() -> None:

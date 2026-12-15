@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import os
 import sys
 import traceback
+from contextvars import Context
 from functools import partial
 from itertools import count
 from threading import Lock, Thread
@@ -150,8 +152,17 @@ class WorkerThread(Generic[RetT]):
         self._worker_lock = Lock()
         self._worker_lock.acquire()
         self._default_name = f"Trio thread {next(name_counter)}"
-
-        self._thread = Thread(target=self._work, name=self._default_name, daemon=True)
+        if sys.version_info >= (3, 14):
+            self._thread = Thread(
+                target=self._work,
+                name=self._default_name,
+                daemon=True,
+                context=Context(),
+            )
+        else:
+            self._thread = Thread(
+                target=self._work, name=self._default_name, daemon=True
+            )
 
         if set_os_thread_name:
             set_os_thread_name(self._thread.ident, self._default_name)
@@ -176,6 +187,13 @@ class WorkerThread(Generic[RetT]):
             self._thread.name = self._default_name
             if set_os_thread_name:
                 set_os_thread_name(self._thread.ident, self._default_name)
+
+        # Without this, this thread may get rescheduled after `deliver`
+        # and only return after the kernel gets around to it. That's an
+        # arbitrary amount of time during which we keep anything
+        # referred to in the function alive, like contextvars. That's
+        # surprising!
+        del fn
 
         # Tell the cache that we're available to be assigned a new
         # job. We do this *before* calling 'deliver', so that if
@@ -215,8 +233,7 @@ class ThreadCache:
     __slots__ = ("_idle_workers",)
 
     def __init__(self) -> None:
-        # Explicit "Any" not allowed
-        self._idle_workers: dict[WorkerThread[Any], None] = {}  # type: ignore[misc]
+        self._idle_workers: dict[WorkerThread[Any], None] = {}  # type: ignore[explicit-any]
 
     def start_thread_soon(
         self,
@@ -301,3 +318,17 @@ def start_thread_soon(
 
     """
     THREAD_CACHE.start_thread_soon(fn, deliver, name)
+
+
+def clear_worker_threads() -> (
+    None
+):  # pragma: no cover # see test_clear_thread_cache_after_fork
+    # This is OK because the child process does not actually have any
+    # worker threads. Additionally, while WorkerThread keeps a strong
+    # reference and so would get affected, the only place those are
+    # stored is here.
+    THREAD_CACHE._idle_workers.clear()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=clear_worker_threads)

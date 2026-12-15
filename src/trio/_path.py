@@ -5,7 +5,19 @@ import pathlib
 import sys
 from functools import partial, update_wrapper
 from inspect import cleandoc
-from typing import IO, TYPE_CHECKING, Any, BinaryIO, ClassVar, TypeVar, overload
+from typing import (
+    IO,
+    TYPE_CHECKING,
+    Any,
+    BinaryIO,
+    ClassVar,
+    Concatenate,
+    Literal,
+    ParamSpec,
+    Self,
+    TypeVar,
+    overload,
+)
 
 from trio._file_io import AsyncIOWrapper, wrap_file
 from trio._util import final
@@ -22,7 +34,6 @@ if TYPE_CHECKING:
         OpenBinaryModeWriting,
         OpenTextMode,
     )
-    from typing_extensions import Concatenate, Literal, ParamSpec, Self
 
     P = ParamSpec("P")
 
@@ -30,8 +41,7 @@ if TYPE_CHECKING:
     T = TypeVar("T")
 
 
-# Explicit .../"Any" is not allowed
-def _wraps_async(  # type: ignore[misc]
+def _wraps_async(  # type: ignore[explicit-any]
     wrapped: Callable[..., object],
 ) -> Callable[[Callable[P, T]], Callable[P, Awaitable[T]]]:
     def decorator(fn: Callable[P, T]) -> Callable[P, Awaitable[T]]:
@@ -40,8 +50,18 @@ def _wraps_async(  # type: ignore[misc]
 
         update_wrapper(wrapper, wrapped)
         if wrapped.__doc__:
+            module = wrapped.__module__
+            # these are exported specially from CPython's intersphinx inventory
+            module = module.replace("pathlib._local", "pathlib")
+            module = module.replace("pathlib._abc", "pathlib")
+
+            name = wrapped.__qualname__
+            name = name.replace(
+                "PathBase", "Path"
+            )  # I'm not sure why this is necessary
+
             wrapper.__doc__ = (
-                f"Like :meth:`~{wrapped.__module__}.{wrapped.__qualname__}`, but async.\n"
+                f"Like :meth:`~{module}.{name}`, but async.\n"
                 f"\n"
                 f"{cleandoc(wrapped.__doc__)}\n"
             )
@@ -184,7 +204,7 @@ class Path(pathlib.PurePath):
     ) -> AsyncIOWrapper[BinaryIO]: ...
 
     @overload
-    async def open(  # type: ignore[misc]  # Any usage matches builtins.open().
+    async def open(  # type: ignore[explicit-any]  # Any usage matches builtins.open().
         self,
         mode: str,
         buffering: int = -1,
@@ -193,8 +213,8 @@ class Path(pathlib.PurePath):
         newline: str | None = None,
     ) -> AsyncIOWrapper[IO[Any]]: ...
 
-    @_wraps_async(pathlib.Path.open)  # type: ignore[misc]  # Overload return mismatch.
-    def open(self, *args: Any, **kwargs: Any) -> AsyncIOWrapper[IO[Any]]:
+    @_wraps_async(pathlib.Path.open)
+    def open(self, *args: Any, **kwargs: Any) -> AsyncIOWrapper[IO[Any]]:  # type: ignore[misc, explicit-any]  # Overload return mismatch.
         return wrap_file(self._wrapped_cls(self).open(*args, **kwargs))
 
     def __repr__(self) -> str:
@@ -229,8 +249,7 @@ class Path(pathlib.PurePath):
     resolve = _wrap_method_path(pathlib.Path.resolve)
     rmdir = _wrap_method(pathlib.Path.rmdir)
     symlink_to = _wrap_method(pathlib.Path.symlink_to)
-    if sys.version_info >= (3, 10):
-        hardlink_to = _wrap_method(pathlib.Path.hardlink_to)
+    hardlink_to = _wrap_method(pathlib.Path.hardlink_to)
     touch = _wrap_method(pathlib.Path.touch)
     unlink = _wrap_method(pathlib.Path.unlink)
     absolute = _wrap_method_path(pathlib.Path.absolute)
@@ -244,6 +263,13 @@ class Path(pathlib.PurePath):
         link_to = _wrap_method(pathlib.Path.link_to)
     if sys.version_info >= (3, 13):
         full_match = _wrap_method(pathlib.Path.full_match)
+
+    def as_uri(self) -> str:
+        return self._wrapped_cls(self).as_uri()
+
+
+if Path.relative_to.__doc__:  # pragma: no branch
+    Path.relative_to.__doc__ = Path.relative_to.__doc__.replace(" `..` ", " ``..`` ")
 
 
 @final

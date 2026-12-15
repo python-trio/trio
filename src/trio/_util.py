@@ -6,13 +6,14 @@ import inspect
 import signal
 from abc import ABCMeta
 from collections.abc import Awaitable, Callable, Sequence
-from functools import update_wrapper
 from typing import (
     TYPE_CHECKING,
     Any,
-    Generic,
+    Never,
     NoReturn,
     TypeVar,
+    TypeVarTuple,
+    Unpack,
     final as std_final,
 )
 
@@ -21,16 +22,13 @@ from sniffio import thread_local as sniffio_loop
 import trio
 
 # Explicit "Any" is not allowed
-CallT = TypeVar("CallT", bound=Callable[..., Any])  # type: ignore[misc]
+CallT = TypeVar("CallT", bound=Callable[..., Any])  # type: ignore[explicit-any]
 T = TypeVar("T")
 RetT = TypeVar("RetT")
 
 if TYPE_CHECKING:
     from types import AsyncGeneratorType, TracebackType
 
-    from typing_extensions import ParamSpec, Self, TypeVarTuple, Unpack
-
-    ArgsT = ParamSpec("ArgsT")
     PosArgsT = TypeVarTuple("PosArgsT")
 
 
@@ -60,8 +58,6 @@ def coroutine_or_error(
     *args: Unpack[PosArgsT],
 ) -> collections.abc.Coroutine[object, NoReturn, RetT]:
     def _return_value_looks_like_wrong_library(value: object) -> bool:
-        # Returned by legacy @asyncio.coroutine functions, which includes
-        # a surprising proportion of asyncio builtins.
         if isinstance(value, collections.abc.Generator):
             return True
         # The protocol for detecting an asyncio Future-like object
@@ -177,16 +173,14 @@ class ConflictDetector:
         self._held = False
 
 
-# Explicit "Any" is not allowed
-def async_wraps(  # type: ignore[misc]
+def async_wraps(  # type: ignore[explicit-any]
     cls: type[object],
     wrapped_cls: type[object],
     attr_name: str,
 ) -> Callable[[CallT], CallT]:
     """Similar to wraps, but for async wrappers of non-async functions."""
 
-    # Explicit "Any" is not allowed
-    def decorator(func: CallT) -> CallT:  # type: ignore[misc]
+    def decorator(func: CallT) -> CallT:  # type: ignore[explicit-any]
         func.__name__ = attr_name
         func.__qualname__ = f"{cls.__qualname__}.{attr_name}"
 
@@ -227,41 +221,6 @@ def fixup_module_metadata(
     for objname, obj in namespace.items():
         if not objname.startswith("_"):  # ignore private attributes
             fix_one(objname, objname, obj)
-
-
-# We need ParamSpec to type this "properly", but that requires a runtime typing_extensions import
-# to use as a class base. This is only used at runtime and isn't correct for type checkers anyway,
-# so don't bother.
-class generic_function(Generic[RetT]):
-    """Decorator that makes a function indexable, to communicate
-    non-inferrable generic type parameters to a static type checker.
-
-    If you write::
-
-        @generic_function
-        def open_memory_channel(max_buffer_size: int) -> Tuple[
-            SendChannel[T], ReceiveChannel[T]
-        ]: ...
-
-    it is valid at runtime to say ``open_memory_channel[bytes](5)``.
-    This behaves identically to ``open_memory_channel(5)`` at runtime,
-    and currently won't type-check without a mypy plugin or clever stubs,
-    but at least it becomes possible to write those.
-    """
-
-    # Explicit .../"Any" is not allowed
-    def __init__(  # type: ignore[misc]
-        self,
-        fn: Callable[..., RetT],
-    ) -> None:
-        update_wrapper(self, fn)
-        self._fn = fn
-
-    def __call__(self, *args: object, **kwargs: object) -> RetT:
-        return self._fn(*args, **kwargs)
-
-    def __getitem__(self, subscript: object) -> Self:
-        return self
 
 
 def _init_final_cls(cls: type[object]) -> NoReturn:
@@ -327,14 +286,15 @@ class NoPublicConstructor(ABCMeta):
         return super().__call__(*args, **kwargs)  # type: ignore
 
 
-def name_asyncgen(agen: AsyncGeneratorType[object, NoReturn]) -> str:
+def name_asyncgen(agen: AsyncGeneratorType[object, Never]) -> str:
     """Return the fully-qualified name of the async generator function
     that produced the async generator iterator *agen*.
     """
     if not hasattr(agen, "ag_code"):  # pragma: no cover
         return repr(agen)
     try:
-        module = agen.ag_frame.f_globals["__name__"]
+        # `agen.ag_frame` can be None, but we catch AttributeError.
+        module = agen.ag_frame.f_globals["__name__"]  # type: ignore[union-attr]
     except (AttributeError, KeyError):
         module = f"<{agen.ag_code.co_filename}>"
     try:
@@ -346,11 +306,9 @@ def name_asyncgen(agen: AsyncGeneratorType[object, NoReturn]) -> str:
 
 # work around a pyright error
 if TYPE_CHECKING:
-    # Explicit .../"Any" is not allowed
-    Fn = TypeVar("Fn", bound=Callable[..., object])  # type: ignore[misc]
+    Fn = TypeVar("Fn", bound=Callable[..., object])  # type: ignore[explicit-any]
 
-    # Explicit .../"Any" is not allowed
-    def wraps(  # type: ignore[misc]
+    def wraps(  # type: ignore[explicit-any]
         wrapped: Callable[..., object],
         assigned: Sequence[str] = ...,
         updated: Sequence[str] = ...,
@@ -358,3 +316,66 @@ if TYPE_CHECKING:
 
 else:
     from functools import wraps  # noqa: F401  # this is re-exported
+
+
+def raise_saving_context(exc: BaseException) -> NoReturn:
+    """This helper allows re-raising an exception without __context__ being set."""
+    # cause does not need special handling, we simply avoid using `raise .. from ..`
+    # __suppress_context__ also does not need handling, it's only set if modifying cause
+    __tracebackhide__ = True
+    context = exc.__context__
+    try:
+        raise exc
+    finally:
+        exc.__context__ = context
+        del exc, context
+
+
+class MultipleExceptionError(Exception):
+    """Raised by raise_single_exception_from_group if encountering multiple
+    non-cancelled exceptions."""
+
+
+def raise_single_exception_from_group(
+    eg: BaseExceptionGroup[BaseException],
+) -> NoReturn:
+    """This function takes an exception group that is assumed to have at most
+    one non-cancelled exception, which it reraises as a standalone exception.
+
+    This exception may be an exceptiongroup itself, in which case it will not be unwrapped.
+
+    If a :exc:`KeyboardInterrupt` is encountered, a new KeyboardInterrupt is immediately
+    raised with the entire group as cause.
+
+    If the group only contains :exc:`Cancelled` it reraises the first one encountered.
+
+    It will retain context and cause of the contained exception, and entirely discard
+    the cause/context of the group(s).
+
+    If multiple non-cancelled exceptions are encountered, it raises
+    :exc:`AssertionError`.
+    """
+    # immediately bail out if there's any KI or SystemExit
+    for e in eg.exceptions:
+        if isinstance(e, (KeyboardInterrupt, SystemExit)):
+            raise type(e)(*e.args) from eg
+
+    cancelled_exception: trio.Cancelled | None = None
+    noncancelled_exception: BaseException | None = None
+
+    for e in eg.exceptions:
+        if isinstance(e, trio.Cancelled):
+            if cancelled_exception is None:
+                cancelled_exception = e
+        elif noncancelled_exception is None:
+            noncancelled_exception = e
+        else:
+            raise MultipleExceptionError(
+                "Attempted to unwrap exceptiongroup with multiple non-cancelled exceptions. This is often caused by a bug in the caller."
+            ) from eg
+
+    if noncancelled_exception is not None:
+        raise_saving_context(noncancelled_exception)
+
+    assert cancelled_exception is not None, "group can't be empty"
+    raise_saving_context(cancelled_exception)

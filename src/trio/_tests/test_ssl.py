@@ -8,29 +8,20 @@ import threading
 from contextlib import asynccontextmanager, contextmanager, suppress
 from functools import partial
 from ssl import SSLContext
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    NoReturn,
-)
+from typing import TYPE_CHECKING, Any, NoReturn, TypeAlias
 
 import pytest
 
 from trio import StapledStream
-from trio._tests.pytest_plugin import skip_if_optional_else_raise
+from trio._tests.pytest_plugin import maybe_ignore_import_error
 from trio.abc import ReceiveStream, SendStream
-from trio.testing import (
-    Matcher,
-    MemoryReceiveStream,
-    MemorySendStream,
-    RaisesGroup,
-)
+from trio.testing import MemoryReceiveStream, MemorySendStream
 
 try:
     import trustme
     from OpenSSL import SSL
 except ImportError as error:
-    skip_if_optional_else_raise(error)
+    maybe_ignore_import_error(error)
 
 import trio
 
@@ -52,9 +43,7 @@ from ..testing import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-
-    from typing_extensions import TypeAlias
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 
     from trio._core import MockClock
     from trio._ssl import T_Stream
@@ -83,8 +72,6 @@ TRIO_TEST_CA = trustme.CA()
 TRIO_TEST_1_CERT = TRIO_TEST_CA.issue_server_cert("trio-test-1.example.org")
 
 SERVER_CTX = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-if hasattr(ssl, "OP_IGNORE_UNEXPECTED_EOF"):
-    SERVER_CTX.options &= ~ssl.OP_IGNORE_UNEXPECTED_EOF
 
 TRIO_TEST_1_CERT.configure_cert(SERVER_CTX)
 
@@ -98,9 +85,6 @@ TRIO_TEST_1_CERT.configure_cert(SERVER_CTX)
 @pytest.fixture(scope="module", params=["tls13", "tls12"])
 def client_ctx(request: pytest.FixtureRequest) -> ssl.SSLContext:
     ctx = ssl.create_default_context()
-
-    if hasattr(ssl, "OP_IGNORE_UNEXPECTED_EOF"):
-        ctx.options &= ~ssl.OP_IGNORE_UNEXPECTED_EOF
 
     TRIO_TEST_CA.configure_trust(ctx)
     if request.param in ["default", "tls13"]:
@@ -132,8 +116,14 @@ def ssl_echo_serve_sync(
                     # other side has initiated a graceful shutdown; we try to
                     # respond in kind but it's legal for them to have already
                     # gone away.
-                    with suppress(BrokenPipeError, ssl.SSLZeroReturnError):
-                        wrapped.unwrap()
+                    try:
+                        with suppress(BrokenPipeError, ssl.SSLZeroReturnError):
+                            wrapped.unwrap()
+                    except ssl.SSLError as unwrap_exc:  # pragma: no cover
+                        # PyPy reports EPIPE here as SSLError("Broken pipe")
+                        # rather than BrokenPipeError.
+                        if "Broken pipe" not in str(unwrap_exc):
+                            raise
                     return
                 wrapped.sendall(data)
     # This is an obscure workaround for an openssl bug. In server mode, in
@@ -169,7 +159,9 @@ def ssl_echo_serve_sync(
 # (running in a thread). Useful for testing making connections with different
 # SSLContexts.
 @asynccontextmanager
-async def ssl_echo_server_raw(expect_fail: bool = False) -> AsyncIterator[SocketStream]:
+async def ssl_echo_server_raw(
+    expect_fail: bool = False,
+) -> AsyncGenerator[SocketStream, None]:
     a, b = stdlib_socket.socketpair()
     async with trio.open_nursery() as nursery:
         # Exiting the 'with a, b' context manager closes the sockets, which
@@ -190,7 +182,7 @@ async def ssl_echo_server_raw(expect_fail: bool = False) -> AsyncIterator[Socket
 async def ssl_echo_server(
     client_ctx: SSLContext,
     expect_fail: bool = False,
-) -> AsyncIterator[SSLStream[Stream]]:
+) -> AsyncGenerator[SSLStream[Stream], None]:
     async with ssl_echo_server_raw(expect_fail=expect_fail) as sock:
         yield SSLStream(sock, client_ctx, server_hostname="trio-test-1.example.org")
 
@@ -263,17 +255,18 @@ class PyOpenSSLEchoStream(Stream):
             await _core.checkpoint()
             await self.sleeper("wait_send_all_might_not_block")
 
-    async def send_all(self, data: bytes) -> None:
+    async def send_all(self, data: bytes | bytearray | memoryview[int]) -> None:
         print("  --> transport_stream.send_all")
+        data_ = bytes(data)
         with self._send_all_conflict_detector:
             await _core.checkpoint()
             await _core.checkpoint()
             await self.sleeper("send_all")
-            self._conn.bio_write(data)
+            self._conn.bio_write(data_)
             while True:
                 await self.sleeper("send_all")
                 try:
-                    data = self._conn.recv(1)
+                    data_ = self._conn.recv(1)
                 except SSL.ZeroReturnError:
                     self._conn.shutdown()
                     print("renegotiations:", self._conn.total_renegotiations())
@@ -281,7 +274,7 @@ class PyOpenSSLEchoStream(Stream):
                 except SSL.WantReadError:
                     break
                 else:
-                    self._pending_cleartext += data
+                    self._pending_cleartext += data_
             self._lot.unpark_all()
             await self.sleeper("send_all")
             print("  <-- transport_stream.send_all finished")
@@ -356,7 +349,9 @@ async def test_PyOpenSSLEchoStream_gives_resource_busy_errors() -> None:
         args2: tuple[object, ...],
     ) -> None:
         s = PyOpenSSLEchoStream()
-        with RaisesGroup(Matcher(_core.BusyResourceError, "simultaneous")):
+        with pytest.RaisesGroup(
+            pytest.RaisesExc(_core.BusyResourceError, match="simultaneous")
+        ):
             async with _core.open_nursery() as nursery:
                 nursery.start_soon(getattr(s, func1), *args1)
                 nursery.start_soon(getattr(s, func2), *args2)
@@ -376,13 +371,12 @@ async def test_PyOpenSSLEchoStream_gives_resource_busy_errors() -> None:
 def virtual_ssl_echo_server(
     client_ctx: SSLContext,
     sleeper: Callable[[str], Awaitable[None]] | None = None,
-) -> Iterator[SSLStream[PyOpenSSLEchoStream]]:
+) -> Generator[SSLStream[PyOpenSSLEchoStream], None, None]:
     fakesock = PyOpenSSLEchoStream(sleeper=sleeper)
     yield SSLStream(fakesock, client_ctx, server_hostname="trio-test-1.example.org")
 
 
-# Explicit "Any" is not allowed
-def ssl_wrap_pair(  # type: ignore[misc]
+def ssl_wrap_pair(  # type: ignore[explicit-any]
     client_ctx: SSLContext,
     client_transport: T_Stream,
     server_transport: T_Stream,
@@ -781,7 +775,9 @@ async def test_resource_busy_errors(client_ctx: SSLContext) -> None:
         func2: Callable[[S], Awaitable[None]],
     ) -> None:
         s, _ = ssl_lockstep_stream_pair(client_ctx)
-        with RaisesGroup(Matcher(_core.BusyResourceError, "another task")):
+        with pytest.RaisesGroup(
+            pytest.RaisesExc(_core.BusyResourceError, match="another task")
+        ):
             async with _core.open_nursery() as nursery:
                 nursery.start_soon(func1, s)
                 nursery.start_soon(func2, s)
@@ -816,8 +812,8 @@ async def test_wait_writable_calls_underlying_wait_writable() -> None:
 
 
 @pytest.mark.skipif(
-    os.name == "nt" and sys.version_info >= (3, 10),
-    reason="frequently fails on Windows + Python 3.10",
+    os.name == "nt" and sys.version_info >= (3, 11),
+    reason="frequently fails on Windows + Python 3.11",
 )
 async def test_checkpoints(client_ctx: SSLContext) -> None:
     async with ssl_echo_server(client_ctx) as s:
@@ -1377,3 +1373,13 @@ async def test_SSLListener(client_ctx: SSLContext) -> None:
     await aclose_forcefully(ssl_listener)
     await aclose_forcefully(ssl_client)
     await aclose_forcefully(ssl_server)
+
+
+async def test_server_hostname_is_idna_2008(client_ctx: SSLContext) -> None:
+    async with ssl_echo_server_raw(expect_fail=True) as sock:
+        good_ctx = client_ctx
+        s = SSLStream(sock, good_ctx, server_hostname="faß.de")
+
+        assert s.server_hostname.encode("ascii") == trio.lowlevel.encode_hostname(
+            "faß.de"
+        )

@@ -14,14 +14,7 @@ import ipaddress
 import os
 import socket
 import sys
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    NoReturn,
-    TypeVar,
-    Union,
-    overload,
-)
+from typing import TYPE_CHECKING, Any, NoReturn, Self, TypeAlias, overload
 
 import attrs
 
@@ -34,11 +27,11 @@ if TYPE_CHECKING:
     from socket import AddressFamily, SocketKind
     from types import TracebackType
 
-    from typing_extensions import Buffer, Self, TypeAlias
+    from typing_extensions import Buffer
 
-    from trio._socket import AddressFormat
+    from trio._socket import AddressFormat, _GetAddrInfoEntry
 
-IPAddress: TypeAlias = Union[ipaddress.IPv4Address, ipaddress.IPv6Address]
+IPAddress: TypeAlias = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 
 def _family_for(ip: IPAddress) -> int:
@@ -82,9 +75,6 @@ def _scatter(data: bytes, buffers: Iterable[Buffer]) -> int:
     return written
 
 
-T_UDPEndpoint = TypeVar("T_UDPEndpoint", bound="UDPEndpoint")
-
-
 @attrs.frozen
 class UDPEndpoint:
     ip: IPAddress
@@ -101,9 +91,9 @@ class UDPEndpoint:
 
     @classmethod
     def from_python_sockaddr(
-        cls: type[T_UDPEndpoint],
+        cls,
         sockaddr: tuple[str, int] | tuple[str, int, int, int],
-    ) -> T_UDPEndpoint:
+    ) -> UDPEndpoint:
         ip, port = sockaddr[:2]
         return cls(ip=ipaddress.ip_address(ip), port=port)
 
@@ -149,15 +139,7 @@ class FakeHostnameResolver(trio.abc.HostnameResolver):
         type: int = 0,
         proto: int = 0,
         flags: int = 0,
-    ) -> list[
-        tuple[
-            AddressFamily,
-            SocketKind,
-            int,
-            str,
-            tuple[str, int] | tuple[str, int, int, int],
-        ]
-    ]:
+    ) -> list[_GetAddrInfoEntry]:
         raise NotImplementedError("FakeNet doesn't do fake DNS yet")
 
     async def getnameinfo(
@@ -507,8 +489,7 @@ class FakeSocket(trio.socket.SocketType, metaclass=NoPublicConstructor):
         __address: tuple[object, ...] | str | Buffer | None,
     ) -> int: ...
 
-    # Explicit "Any" is not allowed
-    async def sendto(  # type: ignore[misc]
+    async def sendto(  # type: ignore[explicit-any]
         self,
         *args: Any,
     ) -> int:

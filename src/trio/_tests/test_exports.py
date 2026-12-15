@@ -12,14 +12,14 @@ import sys
 import types
 from pathlib import Path, PurePath
 from types import ModuleType
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import attrs
 import pytest
 
 import trio
 import trio.testing
-from trio._tests.pytest_plugin import RUN_SLOW, skip_if_optional_else_raise
+from trio._tests.pytest_plugin import RUN_SLOW, maybe_ignore_import_error
 
 from .. import _core, _util
 from .._core._tests.tutil import slow
@@ -41,7 +41,7 @@ def _ensure_mypy_cache_updated() -> None:
     try:
         from mypy.api import run
     except ImportError as error:
-        skip_if_optional_else_raise(error)
+        maybe_ignore_import_error(error)
 
     global mypy_cache_updated
     if not mypy_cache_updated:
@@ -52,6 +52,10 @@ def _ensure_mypy_cache_updated() -> None:
                 "--config-file=",
                 "--cache-dir=./.mypy_cache",
                 "--no-error-summary",
+                # TODO: update our tests to use the exposed APIs
+                # instead of reading JSON... or use dmypy?
+                "--no-fixed-format-cache",
+                "--no-sqlite-cache",
                 "-c",
                 "import trio",
             ],
@@ -150,7 +154,7 @@ def test_static_tool_sees_all_symbols(tool: str, modname: str, tmp_path: Path) -
         try:
             from pylint.lint import PyLinter
         except ImportError as error:
-            skip_if_optional_else_raise(error)
+            maybe_ignore_import_error(error)
 
         linter = PyLinter()
         assert module.__file__ is not None
@@ -163,13 +167,17 @@ def test_static_tool_sees_all_symbols(tool: str, modname: str, tmp_path: Path) -
         try:
             import jedi
         except ImportError as error:
-            skip_if_optional_else_raise(error)
+            maybe_ignore_import_error(error)
 
         # Simulate typing "import trio; trio.<TAB>"
         script = jedi.Script(f"import {modname}; {modname}.")
         completions = script.complete()
         static_names = no_underscores(c.name for c in completions)
     elif tool == "mypy":
+        if sys.implementation.name != "cpython":
+            # https://github.com/python/mypy/issues/20329
+            pytest.skip("mypy does not support pypy")
+
         if not RUN_SLOW:  # pragma: no cover
             pytest.skip("use --run-slow to check against mypy")
 
@@ -202,7 +210,7 @@ def test_static_tool_sees_all_symbols(tool: str, modname: str, tmp_path: Path) -
         try:
             import pyright  # noqa: F401
         except ImportError as error:
-            skip_if_optional_else_raise(error)
+            maybe_ignore_import_error(error)
         import subprocess
 
         res = subprocess.run(
@@ -230,6 +238,10 @@ def test_static_tool_sees_all_symbols(tool: str, modname: str, tmp_path: Path) -
     # ignore warnings about deprecated module tests
     missing_names -= {"tests"}
 
+    # ignore spurious incorrect name
+    # TODO: remove when PyPy 8.0.1 or 8.1.0 gets released!
+    missing_names -= {"ALG_SET_PUB_KEY"}
+
     if missing_names:  # pragma: no cover
         print(f"{tool} can't see the following names in {modname}:")
         print()
@@ -238,8 +250,6 @@ def test_static_tool_sees_all_symbols(tool: str, modname: str, tmp_path: Path) -
         raise AssertionError()
 
 
-# this could be sped up by only invoking mypy once per module, or even once for all
-# modules, instead of once per class.
 @slow
 # see comment on test_static_tool_sees_all_symbols
 @pytest.mark.redistributors_should_skip
@@ -269,6 +279,10 @@ def test_static_tool_sees_class_members(
     if tool == "jedi" and sys.implementation.name != "cpython":
         pytest.skip("jedi does not support pypy")
 
+    if tool == "mypy" and sys.implementation.name != "cpython":
+        # https://github.com/python/mypy/issues/20329
+        pytest.skip("mypy does not support pypy")
+
     if tool == "mypy":
         cache = Path.cwd() / ".mypy_cache"
 
@@ -291,7 +305,7 @@ def test_static_tool_sees_class_members(
 
         # skip a bunch of file-system activity (probably can un-memoize?)
         @functools.lru_cache
-        def lookup_symbol(symbol: str) -> dict[str, str]:
+        def lookup_symbol(symbol: str) -> dict[str, Any]:  # type: ignore[misc, explicit-any]
             topname, *modname, name = symbol.split(".")
             version = next(cache.glob("3.*/"))
             mod_cache = version / topname
@@ -318,8 +332,11 @@ def test_static_tool_sees_class_members(
         if module_name == "trio.socket" and class_name in dir(stdlib_socket):
             continue
 
-        # ignore class that does dirty tricks
-        if class_ is trio.testing.RaisesGroup:
+        # Ignore classes that don't use attrs, they only define their members once
+        # __init__ is called (and reason they don't use attrs is because they're going
+        # to be reimplemented in pytest).
+        # Not 100% that's the case, and it works locally, so whatever /shrug
+        if module_name == "trio.testing" and class_name in ("_RaisesGroup", "_Matcher"):
             continue
 
         # dir() and inspect.getmembers doesn't display properties from the metaclass
@@ -351,17 +368,6 @@ def test_static_tool_sees_class_members(
             ignore_names.add("__firstlineno__")
             ignore_names.add("__static_attributes__")
 
-        # pypy seems to have some additional dunders that differ
-        if sys.implementation.name == "pypy":
-            ignore_names |= {
-                "__basicsize__",
-                "__dictoffset__",
-                "__itemsize__",
-                "__sizeof__",
-                "__weakrefoffset__",
-                "__unicode__",
-            }
-
         # inspect.getmembers sees `name` and `value` in Enums, otherwise
         # it behaves the same way as `dir`
         # runtime_names = no_underscores(dir(class_))
@@ -373,7 +379,7 @@ def test_static_tool_sees_class_members(
             try:
                 import jedi
             except ImportError as error:
-                skip_if_optional_else_raise(error)
+                maybe_ignore_import_error(error)
 
             script = jedi.Script(
                 f"from {module_name} import {class_name}; {class_name}.",
@@ -410,18 +416,7 @@ def test_static_tool_sees_class_members(
         # using .remove() instead of .delete() to get an error in case they start not
         # being missing
 
-        if (
-            tool == "jedi"
-            and BaseException in class_.__mro__
-            and sys.version_info >= (3, 11)
-        ):
-            missing.remove("add_note")
-
-        if (
-            tool == "mypy"
-            and BaseException in class_.__mro__
-            and sys.version_info >= (3, 11)
-        ):
+        if BaseException in class_.__mro__:
             extra.remove("__notes__")
 
         if tool == "mypy" and attrs.has(class_):
@@ -430,13 +425,24 @@ def test_static_tool_sees_class_members(
             extra = {e for e in extra if not e.endswith("AttrsAttributes__")}
             assert len(extra) == before - 1
 
-        # mypy does not see these attributes in Enum subclasses
         if (
-            tool == "mypy"
-            and enum.Enum in class_.__mro__
-            and sys.version_info >= (3, 12)
+            tool == "jedi"
+            and issubclass(class_, trio.Path)
+            and sys.version_info >= (3, 15)
         ):
-            # Another attribute, in 3.12+ only.
+            # needs a typeshed update for https://github.com/python/typeshed/pull/15737
+            extra.remove("is_reserved")
+
+        if attrs.has(class_):
+            # dynamically created attribute by attrs?
+            missing.remove("__attrs_props__")
+
+        # dir does not see `__signature__` on enums until 3.14
+        if (
+            enum.Enum in class_.__mro__
+            and sys.version_info >= (3, 12)
+            and sys.version_info < (3, 14)
+        ):
             extra.remove("__signature__")
 
         # TODO: this *should* be visible via `dir`!!
@@ -460,11 +466,6 @@ def test_static_tool_sees_class_members(
                 "send_all_hook",
                 "wait_send_all_might_not_block_hook",
             },
-            trio.testing.Matcher: {
-                "exception_type",
-                "match",
-                "check",
-            },
         }
         if tool == "mypy" and class_ in EXTRAS:
             before = len(extra)
@@ -479,7 +480,7 @@ def test_static_tool_sees_class_members(
 
         # I have not researched why these are missing, should maybe create an issue
         # upstream with jedi
-        if tool == "jedi" and sys.version_info >= (3, 11):
+        if tool == "jedi":
             if class_ in (
                 trio.DTLSChannel,
                 trio.MemoryReceiveChannel,
@@ -502,14 +503,35 @@ def test_static_tool_sees_class_members(
             if tool == "jedi" and sys.platform == "win32":
                 extra -= {"owner", "is_mount", "group"}
 
-        # not sure why jedi in particular ignores this (static?) method in 3.13
-        # (especially given the method is from 3.12....)
-        if (
-            tool == "jedi"
-            and sys.version_info >= (3, 13)
-            and class_ in (trio.Path, trio.WindowsPath, trio.PosixPath)
-        ):
-            missing.remove("with_segments")
+        # tuple subclasses are weird
+        if tool == "mypy" and issubclass(class_, tuple):
+            extra.remove("__reversed__")
+            missing.remove("__getnewargs__")
+
+        if sys.version_info >= (3, 13) and attrs.has(class_):
+            missing.remove("__replace__")
+
+        if sys.version_info >= (3, 14):
+            # these depend on whether a class has processed deferred annotations.
+            # (which might or might not happen and we don't know)
+            missing.discard("__annotate_func__")
+            missing.discard("__annotations_cache__")
+
+        if tool == "jedi" and class_ == trio.open_memory_channel:
+            # something is seriously wrong with jedi's understanding of open_memory_channel...
+            for attrib in (
+                "__add__",
+                "__contains__",
+                "__getitem__",
+                "__getnewargs__",
+                "__iter__",
+                "__len__",
+                "__mul__",
+                "__rmul__",
+                "count",
+                "index",
+            ):
+                missing.remove(attrib)
 
         if missing or extra:  # pragma: no cover
             errors[f"{module_name}.{class_name}"] = {

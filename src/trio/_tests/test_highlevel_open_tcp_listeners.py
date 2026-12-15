@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import errno
 import socket as stdlib_socket
-import sys
 from socket import AddressFamily, SocketKind
-from typing import TYPE_CHECKING, cast, overload
+from typing import TYPE_CHECKING, Literal, cast, overload
 
 import attrs
 import pytest
@@ -20,17 +19,14 @@ from trio.abc import HostnameResolver, SendStream, SocketFactory
 from trio.testing import open_stream_to_socket_listener
 
 from .. import socket as tsocket
-from .._core._tests.tutil import binds_ipv6
-
-if sys.version_info < (3, 11):
-    from exceptiongroup import BaseExceptionGroup
+from .._core._tests.tutil import binds_ipv6, slow
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from typing_extensions import Buffer
 
-    from trio._socket import AddressFormat
+    from trio._socket import AddressFormat, _GetAddrInfoEntry
 
 
 async def test_open_tcp_listeners_basic() -> None:
@@ -74,6 +70,7 @@ async def test_open_tcp_listeners_specific_port_specific_host() -> None:
 
 
 @binds_ipv6
+@slow
 async def test_open_tcp_listeners_ipv6_v6only() -> None:
     # Check IPV6_V6ONLY is working properly
     (ipv6_listener,) = await open_tcp_listeners(0, host="::1")
@@ -84,6 +81,8 @@ async def test_open_tcp_listeners_ipv6_v6only() -> None:
             OSError,
             match=r"(Error|all attempts to) connect(ing)* to (\(')*127\.0\.0\.1(', |:)\d+(\): Connection refused| failed)$",
         ):
+            # Windows retries failed connections so this takes seconds
+            # (and that's why this is marked @slow)
             await open_tcp_stream("127.0.0.1", port)
 
 
@@ -239,7 +238,9 @@ class FakeSocketFactory(SocketFactory):
 
 @attrs.define(slots=False)
 class FakeHostnameResolver(HostnameResolver):
-    family_addr_pairs: Sequence[tuple[AddressFamily, str]]
+    family_addr_pairs: Sequence[
+        tuple[Literal[AddressFamily.AF_INET, AddressFamily.AF_INET6], str]
+    ]
 
     async def getaddrinfo(
         self,
@@ -249,18 +250,14 @@ class FakeHostnameResolver(HostnameResolver):
         type: int = 0,
         proto: int = 0,
         flags: int = 0,
-    ) -> list[
-        tuple[
-            AddressFamily,
-            SocketKind,
-            int,
-            str,
-            tuple[str, int] | tuple[str, int, int, int],
-        ]
-    ]:
+    ) -> list[_GetAddrInfoEntry]:
         assert isinstance(port, int)
         return [
-            (family, tsocket.SOCK_STREAM, 0, "", (addr, port))
+            (
+                (family, tsocket.SOCK_STREAM, 0, "", (addr, port))
+                if family is AddressFamily.AF_INET
+                else (family, tsocket.SOCK_STREAM, 0, "", (addr, port, 0, 0))
+            )
             for family, addr in self.family_addr_pairs
         ]
 
@@ -330,7 +327,7 @@ async def test_serve_tcp() -> None:
     [{tsocket.AF_INET}, {tsocket.AF_INET6}, {tsocket.AF_INET, tsocket.AF_INET6}],
 )
 async def test_open_tcp_listeners_some_address_families_unavailable(
-    try_families: set[AddressFamily],
+    try_families: set[Literal[AddressFamily.AF_INET, AddressFamily.AF_INET6]],
     fail_families: set[AddressFamily],
 ) -> None:
     fsf = FakeSocketFactory(
@@ -357,6 +354,10 @@ async def test_open_tcp_listeners_some_address_families_unavailable(
     else:
         listeners = await open_tcp_listeners(80)
         for listener in listeners:
+            assert (
+                listener.socket.family is AddressFamily.AF_INET
+                or listener.socket.family is AddressFamily.AF_INET6
+            )
             should_succeed.remove(listener.socket.family)
         assert not should_succeed
 

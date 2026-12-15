@@ -6,7 +6,7 @@ import inspect
 import queue as stdlib_queue
 import threading
 from itertools import count
-from typing import TYPE_CHECKING, Generic, TypeVar
+from typing import TYPE_CHECKING, Generic, TypeVar, TypeVarTuple, Unpack
 
 import attrs
 import outcome
@@ -30,6 +30,8 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Generator
 
     from trio._core._traps import RaiseCancelT
+
+    Ts = TypeVarTuple("Ts")
 
 RetT = TypeVar("RetT")
 
@@ -146,9 +148,8 @@ class ThreadPlaceholder:
 
 # Types for the to_thread_run_sync message loop
 @attrs.frozen(eq=False, slots=False)
-# Explicit .../"Any" is not allowed
-class Run(Generic[RetT]):  # type: ignore[misc]
-    afn: Callable[..., Awaitable[RetT]]  # type: ignore[misc]
+class Run(Generic[RetT]):  # type: ignore[explicit-any]
+    afn: Callable[..., Awaitable[RetT]]  # type: ignore[explicit-any]
     args: tuple[object, ...]
     context: contextvars.Context = attrs.field(
         init=False,
@@ -206,9 +207,8 @@ class Run(Generic[RetT]):  # type: ignore[misc]
 
 
 @attrs.frozen(eq=False, slots=False)
-# Explicit .../"Any" is not allowed
-class RunSync(Generic[RetT]):  # type: ignore[misc]
-    fn: Callable[..., RetT]  # type: ignore[misc]
+class RunSync(Generic[RetT]):  # type: ignore[explicit-any]
+    fn: Callable[..., RetT]  # type: ignore[explicit-any]
     args: tuple[object, ...]
     context: contextvars.Context = attrs.field(
         init=False,
@@ -251,10 +251,10 @@ class RunSync(Generic[RetT]):  # type: ignore[misc]
         token.run_sync_soon(self.run_sync)
 
 
-@enable_ki_protection  # Decorator used on function with Coroutine[Any, Any, RetT]
-async def to_thread_run_sync(  # type: ignore[misc]
-    sync_fn: Callable[..., RetT],
-    *args: object,
+@enable_ki_protection
+async def to_thread_run_sync(
+    sync_fn: Callable[[Unpack[Ts]], RetT],
+    *args: Unpack[Ts],
     thread_name: str | None = None,
     abandon_on_cancel: bool = False,
     limiter: CapacityLimiter | None = None,
@@ -355,7 +355,7 @@ async def to_thread_run_sync(  # type: ignore[misc]
     task_register: list[trio.lowlevel.Task | None] = [trio.lowlevel.current_task()]
     # Holds a reference to the raise_cancel function provided if a cancellation
     # is attempted against this task - or None if no such delivery has happened.
-    cancel_register: list[RaiseCancelT | None] = [None]  # type: ignore[assignment]
+    cancel_register: list[RaiseCancelT | None] = [None]
     name = f"trio.to_thread.run_sync-{next(_thread_counter)}"
     placeholder = ThreadPlaceholder(name)
 
@@ -428,6 +428,8 @@ async def to_thread_run_sync(  # type: ignore[misc]
 
         def abort(raise_cancel: RaiseCancelT) -> trio.lowlevel.Abort:
             # fill so from_thread_check_cancelled can raise
+            # 'raise_cancel' will immediately delete its reason object, so we make
+            # a copy in each thread
             cancel_register[0] = raise_cancel
             if abandon_bool:
                 # empty so report_back_in_trio_thread_fn cannot reschedule
@@ -524,10 +526,9 @@ def _send_message_to_trio(
     return message_to_trio.queue.get().unwrap()
 
 
-# Explicit "Any" is not allowed
-def from_thread_run(  # type: ignore[misc]
-    afn: Callable[..., Awaitable[RetT]],
-    *args: object,
+def from_thread_run(
+    afn: Callable[[Unpack[Ts]], Awaitable[RetT]],
+    *args: Unpack[Ts],
     trio_token: TrioToken | None = None,
 ) -> RetT:
     """Run the given async function in the parent Trio thread, blocking until it
@@ -569,10 +570,9 @@ def from_thread_run(  # type: ignore[misc]
     return _send_message_to_trio(trio_token, Run(afn, args))
 
 
-# Explicit "Any" is not allowed
-def from_thread_run_sync(  # type: ignore[misc]
-    fn: Callable[..., RetT],
-    *args: object,
+def from_thread_run_sync(
+    fn: Callable[[Unpack[Ts]], RetT],
+    *args: Unpack[Ts],
     trio_token: TrioToken | None = None,
 ) -> RetT:
     """Run the given sync function in the parent Trio thread, blocking until it

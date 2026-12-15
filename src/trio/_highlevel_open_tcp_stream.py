@@ -1,20 +1,19 @@
 from __future__ import annotations
 
-import sys
 from contextlib import contextmanager, suppress
-from typing import TYPE_CHECKING, Any
+from math import isnan
+from typing import TYPE_CHECKING
 
 import trio
 from trio.socket import SOCK_STREAM, SocketType, getaddrinfo, socket
 
+from ._deprecate import warn_deprecated
+
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, MutableSequence
     from socket import AddressFamily, SocketKind
 
-    from trio._socket import AddressFormat
-
-if sys.version_info < (3, 11):
-    from exceptiongroup import BaseExceptionGroup, ExceptionGroup
+    from trio._socket import AddressFormat, _GetAddrInfoEntry
 
 
 # Implementation of RFC 6555 "Happy eyeballs"
@@ -134,9 +133,8 @@ def close_all() -> Generator[set[SocketType], None, None]:
             raise BaseExceptionGroup("", errs)
 
 
-# Explicit "Any" is not allowed
-def reorder_for_rfc_6555_section_5_4(  # type: ignore[misc]
-    targets: list[tuple[AddressFamily, SocketKind, int, str, Any]],
+def reorder_for_rfc_6555_section_5_4(
+    targets: MutableSequence[_GetAddrInfoEntry],
 ) -> None:
     # RFC 6555 section 5.4 says that if getaddrinfo returns multiple address
     # families (e.g. IPv4 and IPv6), then you should make sure that your first
@@ -163,7 +161,7 @@ def format_host_port(host: str | bytes, port: int | str) -> str:
         return f"{host}:{port}"
 
 
-# Twisted's HostnameEndpoint has a good set of configurables:
+# Twisted's HostnameEndpoint has a good set of configurations:
 #   https://twistedmatrix.com/documents/current/api/twisted.internet.endpoints.HostnameEndpoint.html
 #
 # - per-connection timeout
@@ -187,7 +185,7 @@ async def open_tcp_stream(
     host: str | bytes,
     port: int,
     *,
-    happy_eyeballs_delay: float | None = DEFAULT_DELAY,
+    happy_eyeballs_delay: float = DEFAULT_DELAY,
     local_address: str | None = None,
 ) -> trio.SocketStream:
     """Connect to the given host and port over TCP.
@@ -227,9 +225,9 @@ async def open_tcp_stream(
 
       port (int): The port to connect to.
 
-      happy_eyeballs_delay (float or None): How many seconds to wait for each
+      happy_eyeballs_delay (float or int): How many seconds to wait for each
           connection attempt to succeed or fail before getting impatient and
-          starting another one in parallel. Set to `None` if you want
+          starting another one in parallel. Set to `math.inf` if you want
           to limit to only one connection attempt at a time (like
           :func:`socket.create_connection`). Default: 0.25 (250 ms).
 
@@ -266,9 +264,16 @@ async def open_tcp_stream(
         raise ValueError(f"host must be str or bytes, not {host!r}")
     if not isinstance(port, int):
         raise TypeError(f"port must be int, not {port!r}")
-
-    if happy_eyeballs_delay is None:
+    if not isinstance(happy_eyeballs_delay, (int, float)):
+        warn_deprecated(
+            "non-int, non-float happy_eyeballs_delay",
+            version="0.36.0",
+            instead="pass `math.inf` or 0.25",
+            issue="3588",
+        )
         happy_eyeballs_delay = DEFAULT_DELAY
+    if isnan(happy_eyeballs_delay):
+        raise ValueError("happy eyeballs delay must not be NaN")
 
     targets = await getaddrinfo(host, port, type=SOCK_STREAM)
 
@@ -337,7 +342,7 @@ async def open_tcp_stream(
                 # But on some versions of Linux, we can re-enable sharing of
                 # local ports by setting a special flag. This flag tells
                 # bind() to only bind the IP, and not the port. That way,
-                # connect() is allowed to pick the the port, and it can do a
+                # connect() is allowed to pick the port, and it can do a
                 # better job of it because it knows the remote IP/port.
                 with suppress(OSError, AttributeError):
                     sock.setsockopt(
@@ -358,7 +363,7 @@ async def open_tcp_stream(
             # Success! Save the winning socket and cancel all outstanding
             # connection attempts.
             winning_socket = sock
-            nursery.cancel_scope.cancel()
+            nursery.cancel_scope.cancel(reason="successfully found a socket")
         except OSError as exc:
             # This connection attempt failed, but the next one might
             # succeed. Save the error for later so we can report it if
@@ -375,14 +380,6 @@ async def open_tcp_stream(
                 # create an event to indicate connection failure,
                 # allowing the next target to be tried early
                 attempt_failed = trio.Event()
-
-                # workaround to check types until typing of nursery.start_soon improved
-                if TYPE_CHECKING:
-                    await attempt_connect(
-                        (address_family, socket_type, proto),
-                        addr,
-                        attempt_failed,
-                    )
 
                 nursery.start_soon(
                     attempt_connect,

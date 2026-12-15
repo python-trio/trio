@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import os
+import sys
 import threading
 import time
+import warnings
 from contextlib import contextmanager
 from queue import Queue
 from typing import TYPE_CHECKING, NoReturn
@@ -13,7 +16,8 @@ from .._thread_cache import ThreadCache, start_thread_soon
 from .tutil import gc_collect_harder, slow
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+
+    from collections.abc import Generator
 
     from outcome import Outcome
 
@@ -109,7 +113,7 @@ def test_idle_threads_exit(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @contextmanager
-def _join_started_threads() -> Iterator[None]:
+def _join_started_threads() -> Generator[None, None, None]:
     before = frozenset(threading.enumerate())
     try:
         yield
@@ -195,3 +199,44 @@ def test_raise_in_deliver(capfd: pytest.CaptureFixture[str]) -> None:
     err = capfd.readouterr().err
     assert "don't do this" in err
     assert "delivering result" in err
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="os.fork isn't supported")
+def test_clear_thread_cache_after_fork() -> None:
+    assert hasattr(os, "fork")
+
+    def foo() -> None:
+        pass
+
+    # ensure the thread cache exists
+    done = threading.Event()
+    start_thread_soon(foo, lambda _: done.set())
+    done.wait()
+
+    with warnings.catch_warnings(record=True) as emitted:
+        # unfortunately, we can't use pytest.warns() because the child
+        # does not warn.
+        warnings.simplefilter("default")
+        child_pid = os.fork()
+
+    if child_pid != 0 and sys.version_info >= (3, 12):
+        # the warning is only emitted in the parent
+        assert len(emitted) == 1
+        assert isinstance(emitted[0].message, DeprecationWarning)
+        assert "fork() may lead to" in str(emitted[0].message)
+    else:
+        assert not emitted
+
+    # try using it
+    done = threading.Event()
+    start_thread_soon(foo, lambda _: done.set())
+    done.wait()
+
+    if child_pid != 0:
+        # if this test fails, this will hang, triggering a timeout.
+        os.waitpid(child_pid, 0)
+    else:  # pragma: no cover  # coverage is shut down by os._exit(0)
+        # we would *want* to allow coverage to take a snapshot here. check
+        # git blame for how to do that. however, that times out for some
+        # reason when having `tests/` in `source` for coverage.py.
+        os._exit(0)

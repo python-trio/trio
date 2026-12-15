@@ -6,8 +6,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from trio.testing import RaisesGroup
-
 from .. import _core, sleep, socket as tsocket
 from .._core._tests.tutil import can_bind_ipv6
 from .._highlevel_generic import StapledStream, aclose_forcefully
@@ -107,6 +105,11 @@ async def test_wait_all_tasks_blocked_with_cushion() -> None:
         "wait_small_cushion end",
         "wait_big_cushion end",
     ]
+
+
+async def test_wait_all_tasks_blocked_with_nan_cushion() -> None:
+    with pytest.raises(ValueError, match=r"^cushion must not be NaN$"):
+        await wait_all_tasks_blocked(float("nan"))
 
 
 ################################################################
@@ -292,7 +295,7 @@ async def test__UnboundeByteQueue() -> None:
         nursery.start_soon(putter, b"xyz")
 
     # Two gets at the same time -> BusyResourceError
-    with RaisesGroup(_core.BusyResourceError):
+    with pytest.RaisesGroup(_core.BusyResourceError):
         async with _core.open_nursery() as nursery:
             nursery.start_soon(getter, b"asdf")
             nursery.start_soon(getter, b"asdf")
@@ -418,7 +421,7 @@ async def test_MemorySendStream() -> None:
 async def test_MemoryReceiveStream() -> None:
     mrs = MemoryReceiveStream()
 
-    async def do_receive_some(max_bytes: int | None) -> bytes:
+    async def do_receive_some(max_bytes: int | None) -> bytes | bytearray:
         with assert_checkpoints():
             return await mrs.receive_some(max_bytes)
 
@@ -428,7 +431,7 @@ async def test_MemoryReceiveStream() -> None:
     mrs.put_data(b"abc")
     assert await do_receive_some(None) == b"abc"
 
-    with RaisesGroup(_core.BusyResourceError):
+    with pytest.RaisesGroup(_core.BusyResourceError):
         async with _core.open_nursery() as nursery:
             nursery.start_soon(do_receive_some, 10)
             nursery.start_soon(do_receive_some, 10)

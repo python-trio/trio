@@ -3,6 +3,17 @@
 I/O in Trio
 ===========
 
+Knowing what hostname you are actually connected to
+---------------------------------------------------
+
+If you pass a string hostname to Trio, for example in
+`trio.socket.getaddrinfo` or `trio.SSLStream`, Trio will need to get a
+bytes version of it at some point. To do this conversion yourself, we
+recommend `trio.lowlevel.encode_hostname`. Notably, this differs from
+what the Python standard library typically encodes hosts as.
+
+.. autofunction:: trio.lowlevel.encode_hostname
+
 .. _abstract-stream-api:
 
 The abstract Stream API
@@ -218,7 +229,6 @@ abstraction.
 
 .. autoclass:: SocketStream
    :members:
-   :undoc-members:
    :show-inheritance:
 
 .. autoclass:: SocketListener
@@ -431,8 +441,8 @@ Socket objects
      socket.
    * :meth:`~socket.socket.sendall`: Could be supported, but you're
      better off using the higher-level
-     :class:`~trio.SocketStream`, and specifically its
-     :meth:`~trio.SocketStream.send_all` method, which also does
+     :class:`~trio.SocketStream`, and specifically the
+     :meth:`~trio.abc.SendStream.send_all` method, which also does
      additional error checking.
 
    In addition, the following methods are similar to the equivalents

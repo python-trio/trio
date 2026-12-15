@@ -2,14 +2,12 @@ from __future__ import annotations
 
 import socket
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Generic, TypeVar
+from typing import TYPE_CHECKING, Generic, Literal, Self, TypeVar
 
 import trio
 
 if TYPE_CHECKING:
     from types import TracebackType
-
-    from typing_extensions import Self
 
     # both of these introduce circular imports if outside a TYPE_CHECKING guard
     from ._socket import SocketType
@@ -173,12 +171,20 @@ class HostnameResolver(ABC):
         proto: int = 0,
         flags: int = 0,
     ) -> list[
+        # copied from _GetAddrInfoEntry
         tuple[
-            socket.AddressFamily,
+            Literal[socket.AddressFamily.AF_INET],
             socket.SocketKind,
             int,
             str,
-            tuple[str, int] | tuple[str, int, int, int],
+            tuple[str, int],
+        ]
+        | tuple[
+            Literal[socket.AddressFamily.AF_INET6],
+            socket.SocketKind,
+            int,
+            str,
+            tuple[str, int, int, int] | tuple[int, bytes],
         ]
     ]:
         """A custom implementation of :func:`~trio.socket.getaddrinfo`.
@@ -192,9 +198,7 @@ class HostnameResolver(ABC):
         Any required IDNA encoding is handled before calling this function;
         your implementation can assume that it will never see U-labels like
         ``"café.com"``, and only needs to handle A-labels like
-        ``b"xn--caf-dma.com"``.
-
-        """
+        ``b"xn--caf-dma.com"``."""  # spellchecker:disable-line
 
     @abstractmethod
     async def getnameinfo(

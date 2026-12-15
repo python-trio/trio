@@ -9,9 +9,13 @@ from socket import AddressFamily, SocketKind
 from typing import (
     TYPE_CHECKING,
     Any,
+    Concatenate,
+    Literal,
+    ParamSpec,
+    Self,
     SupportsIndex,
+    TypeAlias,
     TypeVar,
-    Union,
     overload,
 )
 
@@ -26,7 +30,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable
     from types import TracebackType
 
-    from typing_extensions import Buffer, Concatenate, ParamSpec, Self, TypeAlias
+    from typing_extensions import Buffer
 
     from ._abc import HostnameResolver, SocketFactory
 
@@ -46,8 +50,26 @@ T = TypeVar("T")
 # most users, so currently we just specify it as `Any`. Otherwise we would write:
 # `AddressFormat = TypeVar("AddressFormat")`
 # but instead we simply do:
-# Explicit "Any" is not allowed
-AddressFormat: TypeAlias = Any  # type: ignore[misc]
+AddressFormat: TypeAlias = Any  # type: ignore[explicit-any]
+
+# typeshed defines _GetAddrInfoResult but we would rather manipulate the inner
+# entry type... as well as use a type defined at runtime!
+_GetAddrInfoEntry: TypeAlias = (  # noqa: PYI047
+    tuple[
+        Literal[AddressFamily.AF_INET],
+        SocketKind,
+        int,
+        str,
+        tuple[str, int],
+    ]
+    | tuple[
+        Literal[AddressFamily.AF_INET6],
+        SocketKind,
+        int,
+        str,
+        tuple[str, int, int, int] | tuple[int, bytes],
+    ]
+)
 
 
 # Usage:
@@ -88,6 +110,27 @@ class _try_sync:
             await trio.lowlevel.cancel_shielded_checkpoint()
             # Let the return or exception propagate
             return False
+
+
+def encode_hostname(hostname: str) -> bytes:
+    """Encode a hostname using the same IDNA 2008 encoding Trio uses.
+
+    If you want to know which exact hostname Trio will connect to, use this
+    function.
+    """
+    # Given a unicode hostname, we want to do our own encoding using the idna
+    # module, rather than letting Python do it. (Python will use the old IDNA
+    # 2003 standard, and possibly get the wrong answer - see bpo-17305).
+    # However, the idna module is picky, and will refuse to process some valid
+    # hostname strings, like "::1". So if it's already ascii, we pass it
+    # through; otherwise, we encode it via IDNA.
+    try:
+        return hostname.encode("ascii")
+    except UnicodeEncodeError:
+        # UTS-46 defines various normalizations; in particular, by default
+        # idna.encode will error out if the hostname has Capital Letters
+        # in it; with uts46=True it will lowercase them instead.
+        return _idna.encode(hostname, uts46=True)
 
 
 ################################################################
@@ -165,7 +208,10 @@ def set_custom_socket_factory(
 # getaddrinfo and friends
 ################################################################
 
-_NUMERIC_ONLY = _stdlib_socket.AI_NUMERICHOST | _stdlib_socket.AI_NUMERICSERV
+# AI_NUMERICSERV may be missing on some older platforms, so use it when available.
+# See: https://github.com/python-trio/trio/issues/3133
+_NUMERIC_ONLY = _stdlib_socket.AI_NUMERICHOST
+_NUMERIC_ONLY |= getattr(_stdlib_socket, "AI_NUMERICSERV", 0)
 
 
 # It would be possible to @overload the return value depending on Literal[AddressFamily.INET/6], but should probably be added in typeshed first
@@ -177,12 +223,20 @@ async def getaddrinfo(
     proto: int = 0,
     flags: int = 0,
 ) -> list[
+    # copied from _GetAddrInfoEntry
     tuple[
-        AddressFamily,
+        Literal[AddressFamily.AF_INET],
         SocketKind,
         int,
         str,
-        tuple[str, int] | tuple[str, int, int, int],
+        tuple[str, int],
+    ]
+    | tuple[
+        Literal[AddressFamily.AF_INET6],
+        SocketKind,
+        int,
+        str,
+        tuple[str, int, int, int] | tuple[int, bytes],
     ]
 ]:
     """Look up a numeric address given a name.
@@ -221,21 +275,8 @@ async def getaddrinfo(
             flags | _NUMERIC_ONLY,
         )
     # That failed; it's a real hostname. We better use a thread.
-    #
-    # Also, it might be a unicode hostname, in which case we want to do our
-    # own encoding using the idna module, rather than letting Python do
-    # it. (Python will use the old IDNA 2003 standard, and possibly get the
-    # wrong answer - see bpo-17305). However, the idna module is picky, and
-    # will refuse to process some valid hostname strings, like "::1". So if
-    # it's already ascii, we pass it through; otherwise, we encode it to.
     if isinstance(host, str):
-        try:
-            host = host.encode("ascii")
-        except UnicodeEncodeError:
-            # UTS-46 defines various normalizations; in particular, by default
-            # idna.encode will error out if the hostname has Capital Letters
-            # in it; with uts46=True it will lowercase them instead.
-            host = _idna.encode(host, uts46=True)
+        host = encode_hostname(host)
     hr = _resolver.get(None)
     if hr is not None:
         return await hr.getaddrinfo(host, port, family, type, proto, flags)
@@ -334,8 +375,8 @@ if sys.platform == "win32":
     FamilyDefault = _stdlib_socket.AF_INET
 else:
     FamilyDefault: None = None
-    FamilyT: TypeAlias = Union[int, AddressFamily, None]
-    TypeT: TypeAlias = Union[_stdlib_socket.socket, int]
+    FamilyT: TypeAlias = int | AddressFamily | None
+    TypeT: TypeAlias = _stdlib_socket.SocketKind | int
 
 
 @_wraps(_stdlib_socket.socketpair, assigned=(), updated=())

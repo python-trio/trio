@@ -1,12 +1,14 @@
 [build-system]
-requires = ["setuptools >= 64"]
+# setuptools v77 adds PEP 639 support
+requires = ["setuptools >= 77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "trio"
 description = "A friendly Python library for async concurrency and I/O"
 authors = [{name = "Nathaniel J. Smith", email = "njs@pobox.com"}]
-license = {text = "MIT OR Apache-2.0"}
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE*"]
 keywords = [
     "async",
     "io",
@@ -14,11 +16,9 @@ keywords = [
     "trio",
 ]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Framework :: Trio",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
-    "License :: OSI Approved :: Apache Software License",
     "Operating System :: POSIX :: Linux",
     "Operating System :: MacOS :: MacOS X",
     "Operating System :: POSIX :: BSD",
@@ -26,15 +26,15 @@ classifiers = [
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Python :: Implementation :: PyPy",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: System :: Networking",
     "Typing :: Typed",
 ]
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 dependencies = [
     # attrs 19.2.0 adds `eq` option to decorators
     # attrs 20.1.0 adds @frozen
@@ -49,7 +49,6 @@ dependencies = [
     # cffi 1.14 fixes memory leak inside ffi.getwinerror()
     # cffi is required on Windows, except on PyPy where it is built-in
     "cffi>=1.14; os_name == 'nt' and implementation_name != 'pypy'",
-    "exceptiongroup; python_version < '3.11'",
 ]
 dynamic = ["version"]
 
@@ -78,11 +77,25 @@ force-exclude = '''
 (
   ^/docs/source/reference-.*
   | ^/docs/source/tutorial
+  | ^/src/trio/_core/_generated_windows_ffi.py
 )
 '''
 
 [tool.codespell]
 ignore-words-list = 'astroid,crasher,asend'
+
+[tool.typos]
+default.extend-ignore-re = [
+    "(?Rm)^.*(#|//)\\s*spellchecker:disable-line$",
+]
+
+[tool.typos.default.extend-identifiers]
+IPPROTO_ND = "IPPROTO_ND"
+
+[tool.typos.default.extend-words]
+astroid = "astroid"
+crasher = "crasher"
+asend = "asend"
 
 [tool.ruff]
 respect-gitignore = true
@@ -97,6 +110,7 @@ include = ["*.py", "*.pyi", "**/pyproject.toml"]
 extend-exclude = [
   "docs/source/reference-*",
   "docs/source/tutorial/*",
+  "src/trio/_core/_generated_windows_ffi.py"
 ]
 
 [tool.ruff.lint]
@@ -131,40 +145,47 @@ select = [
     "YTT",   # flake8-2020
 ]
 extend-ignore = [
-    "A002",    # builtin-argument-shadowing
-    "ANN401",  # any-type (mypy's `disallow_any_explicit` is better)
-    "E402",    # module-import-not-at-top-of-file (usually OS-specific)
-    "E501",    # line-too-long
-    "F403",    # undefined-local-with-import-star
-    "F405",    # undefined-local-with-import-star-usage
-    "PERF203", # try-except-in-loop (not always possible to refactor)
-    "PT012",   # multiple statements in pytest.raises block
-    "SIM117",  # multiple-with-statements (messes up lots of context-based stuff and looks bad)
+    "builtin-argument-shadowing",             # A002
+    "any-type",                               # ANN401 (mypy's `disallow_any_explicit` is better)
+    "module-import-not-at-top-of-file",       # E402(usually OS-specific)
+    "line-too-long",                          # E501
+    "undefined-local-with-import-star",       # F403
+    "undefined-local-with-import-star-usage", # F405
+    "try-except-in-loop",                     # PERF203(not always possible to refactor)
+    "pytest-raises-with-multiple-statements", # PT012 multiple statements in pytest.raises block
+    "multiple-with-statements",               # SIM117 (messes up lots of context-based stuff and looks bad)
+    "non-empty-init-module",                  # RUF067 we need lots of logic in our __init__
+    "noqa-comments",                          # RUF105 replaces noqa with ruff:ignore, which is ugly and doesn't have support in black
 
     # conflicts with formatter (ruff recommends these be disabled)
-    "COM812",
+    "missing-trailing-comma",                 # COM812
+    "non-pep646-unpack"                       # (UP044) ignoring it for now(See: https://github.com/python-trio/trio/pull/3594#issuecomment-6898086470)
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# F401 is ignoring unused imports. For these particular files,
-# these are public APIs where we are importing everything we want
-# to export for public use.
-'src/trio/__init__.py' = ['F401']
-'src/trio/_core/__init__.py' = ['F401']
-'src/trio/abc.py' = ['F401', 'A005']
-'src/trio/lowlevel.py' = ['F401']
-'src/trio/socket.py' = ['F401', 'A005']
-'src/trio/testing/__init__.py' = ['F401']
-# RUF029 is ignoring tests that are marked as async functions but
-# do not use an await in their function bodies. There are several
-# places where internal trio synchronous code relies on being
-# called from an async function, where current task is set up.
-'src/trio/_tests/*.py' = ['RUF029']
-'src/trio/_core/_tests/*.py' = ['RUF029']
+# Ignoring unused imports (F401) for these particular files, these are
+# public APIs where we are importing everything we want to export for
+# public use. stdlib module shadowing is A005.
+'src/trio/__init__.py' = ['unused-import']
+'src/trio/_core/__init__.py' = ['unused-import']
+'src/trio/abc.py' = ['unused-import', 'stdlib-module-shadowing']
+'src/trio/lowlevel.py' = ['unused-import']
+'src/trio/socket.py' = ['unused-import', 'stdlib-module-shadowing']
+'src/trio/testing/__init__.py' = ['unused-import']
+
+# Ignoring tests that are marked as async functions (RUF029) but do not
+# use an await in their function bodies. There are several places where
+# internal trio synchronous code relies on being called from an async
+# function, where current task is set up.
+#
+# Ignoring exact float comparison (RUF029), because we use that in
+# combination with autojump clocks
+'src/trio/_tests/*.py' = ['unused-async', 'float-equality-comparison']
+'src/trio/_core/_tests/*.py' = ['unused-async', 'float-equality-comparison']
 # A005 is ignoring modules that shadow stdlib modules.
-'src/trio/_abc.py' = ['A005']
-'src/trio/_socket.py' = ['A005']
-'src/trio/_ssl.py' = ['A005']
+'src/trio/_abc.py' = ['stdlib-module-shadowing']
+'src/trio/_socket.py' = ['stdlib-module-shadowing']
+'src/trio/_ssl.py' = ['stdlib-module-shadowing']
 
 [tool.ruff.lint.isort]
 combine-as-imports = true
@@ -173,13 +194,14 @@ combine-as-imports = true
 fixture-parentheses = false
 
 [tool.mypy]
-python_version = "3.9"
+python_version = "3.11"
 files = ["src/trio/", "docs/source/*.py"]
 
 # Be flexible about dependencies that don't have stubs yet (like pytest)
 ignore_missing_imports = true
 
 # Be strict about use of Mypy
+enable_error_code = ["truthy-bool", "mutable-override"]
 local_partial_types = true
 warn_unused_ignores = true
 warn_unused_configs = true
@@ -199,7 +221,7 @@ disallow_untyped_defs = true
 check_untyped_defs = true
 
 [tool.pyright]
-pythonVersion = "3.9"
+pythonVersion = "3.11"
 reportUnnecessaryTypeIgnoreComment = true
 typeCheckingMode = "strict"
 
@@ -276,18 +298,14 @@ show_contexts = true
 skip_covered = false
 
 [tool.coverage.paths]
-_site-packages-to-src-mapping = [
-  "src",
-  "*/src",
-  '*\src',
-  "*/lib/pypy*/site-packages",
-  "*/lib/python*/site-packages",
-  '*\Lib\site-packages',
+source = ["src", "**/site-packages"]
+attrs-plugin = [
+  "tests/_trio_check_attrs_aliases.py",
+  "_trio_check_attrs_aliases.py",
 ]
 
 [tool.coverage.run]
 branch = true
-source_pkgs = ["trio"]
 omit = [
     # Omit the generated files in trio/_core starting with _generated_
     "*/trio/_core/_generated_*",
@@ -295,6 +313,8 @@ omit = [
     "*/type_tests/*",
     # Script used to check type completeness that isn't run in tests
     "*/trio/_tests/check_type_completeness.py",
+    # Script to generate a CFFI interface for the Windows kernel
+    "*/trio/_tools/windows_ffi_build.py",
 ]
 # The test suite spawns subprocesses to test some stuff, so make sure
 # this doesn't corrupt the coverage files
@@ -302,6 +322,7 @@ parallel = true
 plugins = []
 relative_files = true
 source = ["."]
+source_pkgs = ["trio", "_trio_check_attrs_aliases"]
 
 [tool.coverage.report]
 precision = 1
@@ -317,7 +338,10 @@ exclude_also = [
    "@overload",
    'class .*\bProtocol\b.*\):',
    "raise NotImplementedError",
-   'TODO: test this line'
+   '.*if "sphinx.ext.autodoc" in sys.modules:',
+   'TODO: test this line',
+   'if __name__ == "__main__":',
+   'pass',
 ]
 partial_branches = [
     "pragma: no branch",

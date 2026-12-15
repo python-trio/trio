@@ -5,8 +5,16 @@ from __future__ import annotations
 import enum
 import types
 
-# Jedi gets mad in test_static_tool_sees_class_members if we use collections Callable
-from typing import TYPE_CHECKING, Any, Callable, NoReturn, Union, cast
+# typing.Callable is necessary because collections.abc.Callable breaks
+# test_static_tool_sees_all_symbols in 3.10.
+from typing import (  # noqa: UP035
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Never,
+    TypeAlias,
+    cast,
+)
 
 import attrs
 import outcome
@@ -16,11 +24,9 @@ from . import _run
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Generator
 
-    from typing_extensions import TypeAlias
-
     from ._run import Task
 
-RaiseCancelT: TypeAlias = Callable[[], NoReturn]
+RaiseCancelT: TypeAlias = Callable[[], Never]
 
 
 # This class object is used as a singleton.
@@ -41,12 +47,12 @@ class PermanentlyDetachCoroutineObject:
     final_outcome: outcome.Outcome[object]
 
 
-MessageType: TypeAlias = Union[
-    type[CancelShieldedCheckpoint],
-    WaitTaskRescheduled,
-    PermanentlyDetachCoroutineObject,
-    object,
-]
+MessageType: TypeAlias = (
+    type[CancelShieldedCheckpoint]
+    | WaitTaskRescheduled
+    | PermanentlyDetachCoroutineObject
+    | object
+)
 
 
 # Helper for the bottommost 'yield'. You can't use 'yield' inside an async
@@ -60,7 +66,9 @@ MessageType: TypeAlias = Union[
 def _real_async_yield(
     obj: MessageType,
 ) -> Generator[MessageType, None, None]:
-    return (yield obj)
+    # "Using `yield` and `return {value}` in a generator function can
+    # lead to confusing behavior"
+    return (yield obj)  # noqa: B901
 
 
 # Real yield value is from trio's main loop, but type checkers can't
@@ -104,8 +112,7 @@ class Abort(enum.Enum):
 
 # Should always return the type a Task "expects", unless you willfully reschedule it
 # with a bad value.
-# Explicit "Any" is not allowed
-async def wait_task_rescheduled(  # type: ignore[misc]
+async def wait_task_rescheduled(  # type: ignore[explicit-any]
     abort_func: Callable[[RaiseCancelT], Abort],
 ) -> Any:
     """Put the current task to sleep, with cancellation support.

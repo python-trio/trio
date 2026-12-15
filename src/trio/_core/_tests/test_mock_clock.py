@@ -8,6 +8,7 @@ from trio import sleep
 from ... import _core
 from .. import wait_all_tasks_blocked
 from .._mock_clock import MockClock
+from .._run import GLOBAL_RUN_CONTEXT
 from .tutil import slow
 
 
@@ -27,9 +28,28 @@ def test_mock_clock() -> None:
     assert c.deadline_to_sleep_time(1.2) == 0
     assert c.deadline_to_sleep_time(1.3) > 999999
 
-    with pytest.raises(ValueError, match=r"^rate must be >= 0$"):
+    with pytest.raises(
+        ValueError, match=r"^rate must be a non-negative number, not -1$"
+    ):
         c.rate = -1
     assert c.rate == 0
+
+    with pytest.raises(ValueError, match=r"^rate must not be NaN$"):
+        c.rate = float("nan")
+    assert c.rate == 0
+
+    with pytest.raises(ValueError, match=r"^rate must not be NaN$"):
+        MockClock(rate=float("nan"))
+
+    with pytest.raises(ValueError, match=r"^autojump_threshold must not be NaN$"):
+        c.autojump_threshold = float("nan")
+    assert c.autojump_threshold == inf
+
+    with pytest.raises(ValueError, match=r"^autojump_threshold must not be NaN$"):
+        MockClock(autojump_threshold=float("nan"))
+
+    with pytest.raises(ValueError, match=r"^time must not be NaN$"):
+        c.jump(float("nan"))
 
     c.rate = 2
     assert c.current_time() == 1.2
@@ -175,3 +195,18 @@ async def test_mock_clock_autojump_0_and_wait_all_tasks_blocked_nonzero(
         nursery.start_soon(waiter)
 
     assert record == ["waiter done", "yawn"]
+
+
+async def test_initialization_doesnt_mutate_runner() -> None:
+    before = (
+        GLOBAL_RUN_CONTEXT.runner.clock,
+        GLOBAL_RUN_CONTEXT.runner.clock_autojump_threshold,
+    )
+
+    MockClock(autojump_threshold=2, rate=3)
+
+    after = (
+        GLOBAL_RUN_CONTEXT.runner.clock,
+        GLOBAL_RUN_CONTEXT.runner.clock_autojump_threshold,
+    )
+    assert before == after

@@ -26,9 +26,9 @@ if sys.platform == "win32":
 # have:
 globals().update(
     {
-        _name: getattr(_stdlib_socket, _name)
-        for _name in _stdlib_socket.__all__  # type: ignore
-        if _name.isupper() and _name not in _bad_symbols
+        name: getattr(_stdlib_socket, name)
+        for name in _stdlib_socket.__all__
+        if name.isupper() and name not in _bad_symbols
     },
 )
 
@@ -69,10 +69,18 @@ from socket import (
 )
 
 if sys.implementation.name == "cpython":
-    from socket import (
-        if_indextoname as if_indextoname,
-        if_nametoindex as if_nametoindex,
-    )
+    if sys.version_info >= (3, 16):  # pragma: no branch
+        from socket import (  # pragma: no cover
+            if_indextoname as if_indextoname,
+            if_nametoindex as if_nametoindex,
+        )
+    else:
+        # https://github.com/python/cpython/issues/156439
+        with _suppress(ImportError):
+            from socket import (
+                if_indextoname as if_indextoname,
+                if_nametoindex as if_nametoindex,
+            )
 
     # For android devices, if_nameindex support was introduced in API 24,
     # so it doesn't exist for any version prior.
@@ -82,7 +90,7 @@ if sys.implementation.name == "cpython":
         )
 
 
-# not always available so expose only if
+# not always available so expose only if possible
 if sys.platform != "win32" or not _t.TYPE_CHECKING:
     with _suppress(ImportError):
         from socket import (
@@ -94,7 +102,7 @@ if _t.TYPE_CHECKING:
 else:
     try:
         IP_BIND_ADDRESS_NO_PORT  # noqa: B018  # "useless expression"
-    except NameError:
+    except NameError:  # TODO: test this line
         if sys.platform == "linux":
             IP_BIND_ADDRESS_NO_PORT = 24
 
@@ -168,7 +176,57 @@ if _t.TYPE_CHECKING:
         ALG_SET_OP as ALG_SET_OP,
         ALG_SET_PUBKEY as ALG_SET_PUBKEY,
         BDADDR_ANY as BDADDR_ANY,
+        BDADDR_BREDR as BDADDR_BREDR,
+        BDADDR_LE_PUBLIC as BDADDR_LE_PUBLIC,
+        BDADDR_LE_RANDOM as BDADDR_LE_RANDOM,
         BDADDR_LOCAL as BDADDR_LOCAL,
+        BT_CHANNEL_POLICY as BT_CHANNEL_POLICY,
+        BT_CHANNEL_POLICY_BREDR_ONLY as BT_CHANNEL_POLICY_BREDR_ONLY,
+        BT_CHANNEL_POLICY_BREDR_PREFERRED as BT_CHANNEL_POLICY_BREDR_PREFERRED,
+        BT_CODEC as BT_CODEC,
+        BT_DEFER_SETUP as BT_DEFER_SETUP,
+        BT_FLUSHABLE as BT_FLUSHABLE,
+        BT_FLUSHABLE_OFF as BT_FLUSHABLE_OFF,
+        BT_FLUSHABLE_ON as BT_FLUSHABLE_ON,
+        BT_ISO_QOS as BT_ISO_QOS,
+        BT_MODE as BT_MODE,
+        BT_MODE_BASIC as BT_MODE_BASIC,
+        BT_MODE_ERTM as BT_MODE_ERTM,
+        BT_MODE_EXT_FLOWCTL as BT_MODE_EXT_FLOWCTL,
+        BT_MODE_LE_FLOWCTL as BT_MODE_LE_FLOWCTL,
+        BT_MODE_STREAMING as BT_MODE_STREAMING,
+        BT_PHY as BT_PHY,
+        BT_PHY_BR_1M_1SLOT as BT_PHY_BR_1M_1SLOT,
+        BT_PHY_BR_1M_3SLOT as BT_PHY_BR_1M_3SLOT,
+        BT_PHY_BR_1M_5SLOT as BT_PHY_BR_1M_5SLOT,
+        BT_PHY_EDR_2M_1SLOT as BT_PHY_EDR_2M_1SLOT,
+        BT_PHY_EDR_2M_3SLOT as BT_PHY_EDR_2M_3SLOT,
+        BT_PHY_EDR_2M_5SLOT as BT_PHY_EDR_2M_5SLOT,
+        BT_PHY_EDR_3M_1SLOT as BT_PHY_EDR_3M_1SLOT,
+        BT_PHY_EDR_3M_3SLOT as BT_PHY_EDR_3M_3SLOT,
+        BT_PHY_EDR_3M_5SLOT as BT_PHY_EDR_3M_5SLOT,
+        BT_PHY_LE_1M_RX as BT_PHY_LE_1M_RX,
+        BT_PHY_LE_1M_TX as BT_PHY_LE_1M_TX,
+        BT_PHY_LE_2M_RX as BT_PHY_LE_2M_RX,
+        BT_PHY_LE_2M_TX as BT_PHY_LE_2M_TX,
+        BT_PHY_LE_CODED_RX as BT_PHY_LE_CODED_RX,
+        BT_PHY_LE_CODED_TX as BT_PHY_LE_CODED_TX,
+        BT_PKT_STATUS as BT_PKT_STATUS,
+        BT_POWER as BT_POWER,
+        BT_POWER_FORCE_ACTIVE_OFF as BT_POWER_FORCE_ACTIVE_OFF,
+        BT_POWER_FORCE_ACTIVE_ON as BT_POWER_FORCE_ACTIVE_ON,
+        BT_RCVMTU as BT_RCVMTU,
+        BT_SECURITY as BT_SECURITY,
+        BT_SECURITY_FIPS as BT_SECURITY_FIPS,
+        BT_SECURITY_HIGH as BT_SECURITY_HIGH,
+        BT_SECURITY_LOW as BT_SECURITY_LOW,
+        BT_SECURITY_MEDIUM as BT_SECURITY_MEDIUM,
+        BT_SECURITY_SDP as BT_SECURITY_SDP,
+        BT_SNDMTU as BT_SNDMTU,
+        BT_VOICE as BT_VOICE,
+        BT_VOICE_CVSD_16BIT as BT_VOICE_CVSD_16BIT,
+        BT_VOICE_TRANSPARENT as BT_VOICE_TRANSPARENT,
+        BT_VOICE_TRANSPARENT_16BIT as BT_VOICE_TRANSPARENT_16BIT,
         BTPROTO_HCI as BTPROTO_HCI,
         BTPROTO_L2CAP as BTPROTO_L2CAP,
         BTPROTO_RFCOMM as BTPROTO_RFCOMM,
@@ -203,6 +261,33 @@ if _t.TYPE_CHECKING:
         CAN_ERR_FLAG as CAN_ERR_FLAG,
         CAN_ERR_MASK as CAN_ERR_MASK,
         CAN_ISOTP as CAN_ISOTP,
+        CAN_ISOTP_CHK_PAD_DATA as CAN_ISOTP_CHK_PAD_DATA,
+        CAN_ISOTP_CHK_PAD_LEN as CAN_ISOTP_CHK_PAD_LEN,
+        CAN_ISOTP_DEFAULT_EXT_ADDRESS as CAN_ISOTP_DEFAULT_EXT_ADDRESS,
+        CAN_ISOTP_DEFAULT_FLAGS as CAN_ISOTP_DEFAULT_FLAGS,
+        CAN_ISOTP_DEFAULT_FRAME_TXTIME as CAN_ISOTP_DEFAULT_FRAME_TXTIME,
+        CAN_ISOTP_DEFAULT_LL_MTU as CAN_ISOTP_DEFAULT_LL_MTU,
+        CAN_ISOTP_DEFAULT_LL_TX_DL as CAN_ISOTP_DEFAULT_LL_TX_DL,
+        CAN_ISOTP_DEFAULT_LL_TX_FLAGS as CAN_ISOTP_DEFAULT_LL_TX_FLAGS,
+        CAN_ISOTP_DEFAULT_PAD_CONTENT as CAN_ISOTP_DEFAULT_PAD_CONTENT,
+        CAN_ISOTP_DEFAULT_RECV_BS as CAN_ISOTP_DEFAULT_RECV_BS,
+        CAN_ISOTP_DEFAULT_RECV_STMIN as CAN_ISOTP_DEFAULT_RECV_STMIN,
+        CAN_ISOTP_DEFAULT_RECV_WFTMAX as CAN_ISOTP_DEFAULT_RECV_WFTMAX,
+        CAN_ISOTP_EXTEND_ADDR as CAN_ISOTP_EXTEND_ADDR,
+        CAN_ISOTP_FORCE_RXSTMIN as CAN_ISOTP_FORCE_RXSTMIN,
+        CAN_ISOTP_FORCE_TXSTMIN as CAN_ISOTP_FORCE_TXSTMIN,
+        CAN_ISOTP_HALF_DUPLEX as CAN_ISOTP_HALF_DUPLEX,
+        CAN_ISOTP_LISTEN_MODE as CAN_ISOTP_LISTEN_MODE,
+        CAN_ISOTP_LL_OPTS as CAN_ISOTP_LL_OPTS,
+        CAN_ISOTP_OPTS as CAN_ISOTP_OPTS,
+        CAN_ISOTP_RECV_FC as CAN_ISOTP_RECV_FC,
+        CAN_ISOTP_RX_EXT_ADDR as CAN_ISOTP_RX_EXT_ADDR,
+        CAN_ISOTP_RX_PADDING as CAN_ISOTP_RX_PADDING,
+        CAN_ISOTP_RX_STMIN as CAN_ISOTP_RX_STMIN,
+        CAN_ISOTP_SF_BROADCAST as CAN_ISOTP_SF_BROADCAST,
+        CAN_ISOTP_TX_PADDING as CAN_ISOTP_TX_PADDING,
+        CAN_ISOTP_TX_STMIN as CAN_ISOTP_TX_STMIN,
+        CAN_ISOTP_WAIT_TX_DONE as CAN_ISOTP_WAIT_TX_DONE,
         CAN_J1939 as CAN_J1939,
         CAN_RAW as CAN_RAW,
         CAN_RAW_ERR_FILTER as CAN_RAW_ERR_FILTER,
@@ -247,7 +332,13 @@ if _t.TYPE_CHECKING:
         FD_READ as FD_READ,
         FD_SETSIZE as FD_SETSIZE,
         FD_WRITE as FD_WRITE,
+        HCI_CHANNEL_CONTROL as HCI_CHANNEL_CONTROL,
+        HCI_CHANNEL_LOGGING as HCI_CHANNEL_LOGGING,
+        HCI_CHANNEL_MONITOR as HCI_CHANNEL_MONITOR,
+        HCI_CHANNEL_RAW as HCI_CHANNEL_RAW,
+        HCI_CHANNEL_USER as HCI_CHANNEL_USER,
         HCI_DATA_DIR as HCI_DATA_DIR,
+        HCI_DEV_NONE as HCI_DEV_NONE,
         HCI_FILTER as HCI_FILTER,
         HCI_TIME_STAMP as HCI_TIME_STAMP,
         HV_GUID_BROADCAST as HV_GUID_BROADCAST,
@@ -277,6 +368,7 @@ if _t.TYPE_CHECKING:
         IP_DEFAULT_MULTICAST_TTL as IP_DEFAULT_MULTICAST_TTL,
         IP_DROP_MEMBERSHIP as IP_DROP_MEMBERSHIP,
         IP_DROP_SOURCE_MEMBERSHIP as IP_DROP_SOURCE_MEMBERSHIP,
+        IP_FREEBIND as IP_FREEBIND,
         IP_HDRINCL as IP_HDRINCL,
         IP_MAX_MEMBERSHIPS as IP_MAX_MEMBERSHIPS,
         IP_MULTICAST_IF as IP_MULTICAST_IF,
@@ -285,9 +377,12 @@ if _t.TYPE_CHECKING:
         IP_OPTIONS as IP_OPTIONS,
         IP_PKTINFO as IP_PKTINFO,
         IP_RECVDSTADDR as IP_RECVDSTADDR,
+        IP_RECVERR as IP_RECVERR,
         IP_RECVOPTS as IP_RECVOPTS,
+        IP_RECVORIGDSTADDR as IP_RECVORIGDSTADDR,
         IP_RECVRETOPTS as IP_RECVRETOPTS,
         IP_RECVTOS as IP_RECVTOS,
+        IP_RECVTTL as IP_RECVTTL,
         IP_RETOPTS as IP_RETOPTS,
         IP_TOS as IP_TOS,
         IP_TRANSPARENT as IP_TRANSPARENT,
@@ -340,6 +435,7 @@ if _t.TYPE_CHECKING:
         IPV6_CHECKSUM as IPV6_CHECKSUM,
         IPV6_DONTFRAG as IPV6_DONTFRAG,
         IPV6_DSTOPTS as IPV6_DSTOPTS,
+        IPV6_HDRINCL as IPV6_HDRINCL,
         IPV6_HOPLIMIT as IPV6_HOPLIMIT,
         IPV6_HOPOPTS as IPV6_HOPOPTS,
         IPV6_JOIN_GROUP as IPV6_JOIN_GROUP,
@@ -351,6 +447,7 @@ if _t.TYPE_CHECKING:
         IPV6_PATHMTU as IPV6_PATHMTU,
         IPV6_PKTINFO as IPV6_PKTINFO,
         IPV6_RECVDSTOPTS as IPV6_RECVDSTOPTS,
+        IPV6_RECVERR as IPV6_RECVERR,
         IPV6_RECVHOPLIMIT as IPV6_RECVHOPLIMIT,
         IPV6_RECVHOPOPTS as IPV6_RECVHOPOPTS,
         IPV6_RECVPATHMTU as IPV6_RECVPATHMTU,
@@ -379,6 +476,13 @@ if _t.TYPE_CHECKING:
         J1939_PGN_MAX as J1939_PGN_MAX,
         J1939_PGN_PDU1_MAX as J1939_PGN_PDU1_MAX,
         J1939_PGN_REQUEST as J1939_PGN_REQUEST,
+        L2CAP_LM as L2CAP_LM,
+        L2CAP_LM_AUTH as L2CAP_LM_AUTH,
+        L2CAP_LM_ENCRYPT as L2CAP_LM_ENCRYPT,
+        L2CAP_LM_MASTER as L2CAP_LM_MASTER,
+        L2CAP_LM_RELIABLE as L2CAP_LM_RELIABLE,
+        L2CAP_LM_SECURE as L2CAP_LM_SECURE,
+        L2CAP_LM_TRUSTED as L2CAP_LM_TRUSTED,
         LOCAL_PEERCRED as LOCAL_PEERCRED,
         MSG_BCAST as MSG_BCAST,
         MSG_CMSG_CLOEXEC as MSG_CMSG_CLOEXEC,
@@ -458,6 +562,10 @@ if _t.TYPE_CHECKING:
         SO_BINDTODEVICE as SO_BINDTODEVICE,
         SO_BINDTOIFINDEX as SO_BINDTOIFINDEX,
         SO_BROADCAST as SO_BROADCAST,
+        SO_BTH_ENCRYPT as SO_BTH_ENCRYPT,
+        SO_BTH_MTU as SO_BTH_MTU,
+        SO_BTH_MTU_MAX as SO_BTH_MTU_MAX,
+        SO_BTH_MTU_MIN as SO_BTH_MTU_MIN,
         SO_DEBUG as SO_DEBUG,
         SO_DOMAIN as SO_DOMAIN,
         SO_DONTROUTE as SO_DONTROUTE,
@@ -472,7 +580,9 @@ if _t.TYPE_CHECKING:
         SO_LINGER as SO_LINGER,
         SO_MARK as SO_MARK,
         SO_OOBINLINE as SO_OOBINLINE,
+        SO_ORIGINAL_DST as SO_ORIGINAL_DST,
         SO_PASSCRED as SO_PASSCRED,
+        SO_PASSRIGHTS as SO_PASSRIGHTS,
         SO_PASSSEC as SO_PASSSEC,
         SO_PEERCRED as SO_PEERCRED,
         SO_PEERSEC as SO_PEERSEC,
@@ -500,11 +610,16 @@ if _t.TYPE_CHECKING:
         SOCK_SEQPACKET as SOCK_SEQPACKET,
         SOCK_STREAM as SOCK_STREAM,
         SOL_ALG as SOL_ALG,
+        SOL_BLUETOOTH as SOL_BLUETOOTH,
         SOL_CAN_BASE as SOL_CAN_BASE,
+        SOL_CAN_ISOTP as SOL_CAN_ISOTP,
         SOL_CAN_RAW as SOL_CAN_RAW,
         SOL_HCI as SOL_HCI,
         SOL_IP as SOL_IP,
+        SOL_L2CAP as SOL_L2CAP,
         SOL_RDS as SOL_RDS,
+        SOL_RFCOMM as SOL_RFCOMM,
+        SOL_SCO as SOL_SCO,
         SOL_SOCKET as SOL_SOCKET,
         SOL_TCP as SOL_TCP,
         SOL_TIPC as SOL_TIPC,
@@ -577,7 +692,9 @@ if _t.TYPE_CHECKING:
         VM_SOCKETS_INVALID_VERSION as VM_SOCKETS_INVALID_VERSION,
         VMADDR_CID_ANY as VMADDR_CID_ANY,
         VMADDR_CID_HOST as VMADDR_CID_HOST,
+        VMADDR_CID_LOCAL as VMADDR_CID_LOCAL,
         VMADDR_PORT_ANY as VMADDR_PORT_ANY,
+        WSA_FLAG_NO_HANDLE_INHERIT as WSA_FLAG_NO_HANDLE_INHERIT,
         WSA_FLAG_OVERLAPPED as WSA_FLAG_OVERLAPPED,
         WSA_INVALID_HANDLE as WSA_INVALID_HANDLE,
         WSA_INVALID_PARAMETER as WSA_INVALID_PARAMETER,

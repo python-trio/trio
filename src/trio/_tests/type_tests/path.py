@@ -4,11 +4,10 @@ import io
 import os
 import pathlib
 import sys
-from typing import IO, Any, BinaryIO
+from typing import IO, Any, BinaryIO, assert_type
 
 import trio
 from trio._file_io import AsyncIOWrapper
-from typing_extensions import assert_type
 
 
 def operator_checks(text: str, tpath: trio.Path, ppath: pathlib.Path) -> None:
@@ -104,8 +103,7 @@ async def async_attrs(path: trio.Path) -> None:
     assert_type(await path.rmdir(), None)
     assert_type(await path.samefile("something_else"), bool)
     assert_type(await path.symlink_to("somewhere"), None)
-    if sys.version_info >= (3, 10):
-        assert_type(await path.hardlink_to("elsewhere"), None)
+    assert_type(await path.hardlink_to("elsewhere"), None)
     assert_type(await path.touch(), None)
     assert_type(await path.unlink(missing_ok=True), None)
     assert_type(await path.write_bytes(b"123"), int)

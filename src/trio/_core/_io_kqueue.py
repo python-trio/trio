@@ -4,7 +4,7 @@ import errno
 import select
 import sys
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, TypeAlias
 
 import attrs
 import outcome
@@ -15,8 +15,6 @@ from ._wakeup_socketpair import WakeupSocketpair
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-
-    from typing_extensions import TypeAlias
 
     from .._core import Abort, RaiseCancelT, Task, UnboundedQueue
     from .._file_io import _HasFileNo
@@ -282,7 +280,13 @@ class KqueueIOManager:
 
             if type(receiver) is _core.Task:
                 event = select.kevent(fd, filter_, select.KQ_EV_DELETE)
-                self._kqueue.control([event], 0)
+                try:
+                    self._kqueue.control([event], 0)
+                except OSError as e:
+                    if e.errno == errno.ENOENT:  # pragma: no branch
+                        # the event isn't in kqueue
+                        continue
+                    raise  # pragma: no cover
                 exc = _core.ClosedResourceError("another task closed this fd")
                 _core.reschedule(receiver, outcome.Error(exc))
                 del self._registered[key]
