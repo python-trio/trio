@@ -853,20 +853,13 @@ async def test_cancel_scope_misnesting_task_exited() -> None:
     # Regression test for #3329: entering a CancelScope in a task and exiting
     # the task without exiting the scope must raise, and exiting that scope in
     # another task must also fail rather than silently succeeding.
-    async def shim(fn: Callable[..., object], *args: object) -> None:
-        fn(*args)
-
     scope = _core.CancelScope()
-    with pytest.RaisesGroup(
-        pytest.RaisesExc(
-            RuntimeError,
-            match="Cancel scope stack corrupted",
-            check=no_cause_or_context,
-        ),
-        check=no_cause_or_context,
-    ):
-        async with _core.open_nursery() as nursery:
-            nursery.start_soon(shim, scope.__enter__)
+
+    async def enter_scope() -> None:
+        scope.__enter__()
+
+    async def exit_scope() -> None:
+        scope.__exit__(None, None, None)
 
     with pytest.RaisesGroup(
         pytest.RaisesExc(
@@ -877,7 +870,18 @@ async def test_cancel_scope_misnesting_task_exited() -> None:
         check=no_cause_or_context,
     ):
         async with _core.open_nursery() as nursery:
-            nursery.start_soon(shim, scope.__exit__, None, None, None)
+            nursery.start_soon(enter_scope)
+
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(
+            RuntimeError,
+            match="Cancel scope stack corrupted",
+            check=no_cause_or_context,
+        ),
+        check=no_cause_or_context,
+    ):
+        async with _core.open_nursery() as nursery:
+            nursery.start_soon(exit_scope)
 
 
 def test_cancel_scope_misnesting_main_task_exited() -> None:
