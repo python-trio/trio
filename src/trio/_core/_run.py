@@ -2023,29 +2023,66 @@ class Runner:  # type: ignore[explicit-any]
                 lot.break_lot(task)
             del GLOBAL_PARKING_LOT_BREAKER[task]
 
-        if (
-            task._cancel_status is not None
-            and task._cancel_status.abandoned_by_misnesting
-            and task._cancel_status.parent is None
-        ) or task._child_nurseries:
-            reason = "Nursery" if task._child_nurseries else "Cancel scope"
-            # The cancel scope surrounding this task's nursery was closed
-            # before the task exited. Force the task to exit with an error,
-            # since the error might not have been caught elsewhere. See the
-            # comments in CancelStatus.close().
+        expected_cancel_status = (
+            task._parent_nursery._cancel_status
+            if task._parent_nursery is not None
+            else None
+        )
+        old_cancel_status = task._cancel_status
+        unexited_cancel_scope = (
+            old_cancel_status is not None
+            and old_cancel_status is not expected_cancel_status
+            and (
+                expected_cancel_status is None
+                or expected_cancel_status.encloses(old_cancel_status)
+            )
+        )
+        abandoned_cancel_scope = (
+            old_cancel_status is not None
+            and old_cancel_status.abandoned_by_misnesting
+            and old_cancel_status.parent is None
+        )
+        if abandoned_cancel_scope or task._child_nurseries or unexited_cancel_scope:
+            if task._child_nurseries or abandoned_cancel_scope:
+                reason = "Nursery" if task._child_nurseries else "Cancel scope"
+                # The cancel scope or nursery surrounding this task was closed
+                # before the task exited. Force the task to exit with an error,
+                # since the error might not have been caught elsewhere. See the
+                # comments in CancelStatus.close().
+                msg = (
+                    f"{reason} stack corrupted: {reason} surrounding "
+                    f"{task!r} was closed before the task exited\n{MISNESTING_ADVICE}"
+                )
+            else:
+                assert old_cancel_status is not None
+                msg = (
+                    f"Cancel scope stack corrupted: {task!r} exited while still "
+                    f"inside {old_cancel_status._scope!r}\n{MISNESTING_ADVICE}"
+                )
             try:
                 # Raise this, rather than just constructing it, to get a
                 # traceback frame included
-                raise RuntimeError(
-                    f"{reason} stack corrupted: {reason} surrounding "
-                    f"{task!r} was closed before the task exited\n{MISNESTING_ADVICE}",
-                )
+                raise RuntimeError(msg)
             except RuntimeError as new_exc:
                 if isinstance(outcome, Error):
                     new_exc.__context__ = outcome.error
                 outcome = Error(new_exc)
 
         task._activate_cancel_status(None)
+        if unexited_cancel_scope:
+            # Detach any abandoned CancelScopes that only belonged to this
+            # exiting task so enclosing nurseries do not see dangling children
+            # and a later __exit__() from another task cannot succeed silently.
+            cs: CancelStatus | None = old_cancel_status
+            while cs is not None and cs is not expected_cancel_status:
+                parent = cs.parent
+                if not cs._tasks and not cs._children:
+                    cs.parent = None
+                    with cs._scope._might_change_registered_deadline():
+                        cs._scope._cancel_status = None
+                else:
+                    break
+                cs = parent
         self.tasks.remove(task)
         if task is self.init_task:
             # If the init task crashed, then something is very wrong and we

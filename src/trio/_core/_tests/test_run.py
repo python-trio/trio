@@ -849,6 +849,95 @@ async def test_cancel_scope_misnesting_3() -> None:
         scope.cancel()
 
 
+async def test_cancel_scope_misnesting_task_exited() -> None:
+    # Regression test for #3329: entering a CancelScope in a task and exiting
+    # the task without exiting the scope must raise, and exiting that scope in
+    # another task must also fail rather than silently succeeding.
+    async def shim(fn: Callable[..., object], *args: object) -> None:
+        fn(*args)
+
+    scope = _core.CancelScope()
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(
+            RuntimeError,
+            match="Cancel scope stack corrupted",
+            check=no_cause_or_context,
+        ),
+        check=no_cause_or_context,
+    ):
+        async with _core.open_nursery() as nursery:
+            nursery.start_soon(shim, scope.__enter__)
+
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(
+            RuntimeError,
+            match="Cancel scope stack corrupted",
+            check=no_cause_or_context,
+        ),
+        check=no_cause_or_context,
+    ):
+        async with _core.open_nursery() as nursery:
+            nursery.start_soon(shim, scope.__exit__, None, None, None)
+
+
+def test_cancel_scope_misnesting_main_task_exited() -> None:
+    async def main() -> None:
+        scope = _core.CancelScope(relative_deadline=10)
+        scope.__enter__()
+
+    with pytest.raises(RuntimeError, match="Cancel scope stack corrupted"):
+        _core.run(main)
+
+
+async def test_cancel_scope_misnesting_nested_unexited() -> None:
+    s1 = _core.CancelScope(relative_deadline=10)
+    s2 = _core.CancelScope(relative_deadline=20)
+
+    async def bad_child() -> None:
+        s1.__enter__()
+        s2.__enter__()
+
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(
+            RuntimeError,
+            match="exited while still inside",
+            check=no_cause_or_context,
+        ),
+        check=no_cause_or_context,
+    ):
+        async with _core.open_nursery() as nursery:
+            nursery.start_soon(bad_child)
+
+    for scope in (s1, s2):
+        assert scope._cancel_status is None
+        with pytest.raises(RuntimeError, match="Cancel scope stack corrupted"):
+            scope.__exit__(None, None, None)
+
+
+def test_cancel_scope_misnesting_child_exits_parent_nursery_scope() -> None:
+    # A child task that exits its parent nursery's cancel scope leaves its
+    # active cancel status at an ancestor of the nursery's scope. Exiting the
+    # child must not corrupt enclosing scopes.
+    outer_still_active = False
+
+    async def main() -> None:
+        nonlocal outer_still_active
+        async with _core.open_nursery() as outer:
+            with pytest.raises(RuntimeError, match="which had already been exited"):
+                async with _core.open_nursery() as inner:
+
+                    async def bad_child() -> None:
+                        inner.cancel_scope.__exit__(None, None, None)
+
+                    inner.start_soon(bad_child)
+                    await wait_all_tasks_blocked()
+            outer_still_active = outer.cancel_scope._cancel_status is not None
+
+    with pytest.raises(RuntimeError, match="Cancel scope stack corrupted"):
+        _core.run(main)
+    assert outer_still_active
+
+
 # helper to check we're not outputting overly verbose tracebacks
 def no_cause_or_context(e: BaseException) -> bool:
     return e.__cause__ is None and e.__context__ is None

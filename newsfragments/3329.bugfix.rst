@@ -1,0 +1,1 @@
+Detected tasks that exit while still inside an unexited :class:`trio.CancelScope`, raising :exc:`RuntimeError` and detaching the abandoned scope so a subsequent ``__exit__()`` from another task fails instead of succeeding silently.
