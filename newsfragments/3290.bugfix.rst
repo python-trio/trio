@@ -1,0 +1,1 @@
+Guarded exception formatting in nursery cancellation paths and made ``collapse_exception_group()`` iterative to prevent :exc:`trio.TrioInternalError` when unwinding deeply nested exception groups or exceptions whose ``__repr__`` fails.

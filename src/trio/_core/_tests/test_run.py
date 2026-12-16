@@ -31,7 +31,13 @@ from ...testing import (
     assert_checkpoints,
     wait_all_tasks_blocked,
 )
-from .._run import DEADLINE_HEAP_MIN_PRUNE_THRESHOLD, _count_context_run_tb_frames
+from .._run import (
+    DEADLINE_HEAP_MIN_PRUNE_THRESHOLD,
+    NONSTRICT_EXCEPTIONGROUP_NOTE,
+    _count_context_run_tb_frames,
+    _split_cancelled,
+    collapse_exception_group,
+)
 from .tutil import (
     check_sequence_matches,
     create_asyncio_future_in_new_loop,
@@ -3023,3 +3029,148 @@ def test_trio_context_detection() -> None:
             await _core.wait_task_rescheduled(inner_abort)
 
     _core.run(main)
+
+
+async def test_nursery_deep_exception_group_repr_no_internal_error() -> None:
+    depth = max(sys.getrecursionlimit() + 100, 4000)
+    leaf = ValueError("leaf")
+    deep_exc: Exception = leaf
+    for _ in range(depth):
+        deep_exc = ExceptionGroup("nested", [deep_exc])
+
+    async def raise_deep() -> NoReturn:
+        raise deep_exc
+
+    sibling_cancelled = False
+
+    async def sleeper() -> None:
+        nonlocal sibling_cancelled
+        with pytest.raises(
+            _core.Cancelled,
+            match=r"repr failed: RecursionError|ExceptionGroup\('nested'",
+        ):
+            await sleep_forever()
+        sibling_cancelled = True
+
+    def unwrap_leaf(exc: BaseException) -> BaseException:
+        cur = exc
+        while isinstance(cur, BaseExceptionGroup):
+            assert len(cur.exceptions) == 1
+            cur = cur.exceptions[0]
+        return cur
+
+    caught: BaseExceptionGroup[BaseException] | None = None
+    try:
+        async with _core.open_nursery() as nursery:
+            nursery.start_soon(sleeper)
+            await wait_all_tasks_blocked()
+            nursery.start_soon(raise_deep)
+    except BaseExceptionGroup as exc_group:
+        caught = exc_group
+    assert caught is not None
+    assert len(caught.exceptions) == 1
+    assert isinstance(caught.exceptions[0], ExceptionGroup)
+    assert caught.exceptions[0].message == "nested"
+    assert unwrap_leaf(caught) is leaf
+    assert sibling_cancelled
+
+    sibling_cancelled = False
+    caught = None
+    try:
+        async with _core.open_nursery() as nursery:
+            nursery.start_soon(sleeper)
+            await wait_all_tasks_blocked()
+            raise deep_exc
+    except BaseExceptionGroup as exc_group:
+        caught = exc_group
+    assert caught is not None
+    assert len(caught.exceptions) == 1
+    assert isinstance(caught.exceptions[0], ExceptionGroup)
+    assert caught.exceptions[0].message == "nested"
+    assert unwrap_leaf(caught) is leaf
+    assert sibling_cancelled
+
+
+async def test_nursery_unrepresentable_exception_no_internal_error() -> None:
+    class BadReprError(Exception):
+        def __repr__(self) -> str:
+            raise RuntimeError("cannot repr")
+
+    err = BadReprError()
+    sibling_cancelled = False
+
+    async def sleeper() -> None:
+        nonlocal sibling_cancelled
+        with pytest.raises(
+            _core.Cancelled,
+            match=r"BadReprError \(repr failed: RuntimeError\)",
+        ):
+            await sleep_forever()
+        sibling_cancelled = True
+
+    async def child() -> NoReturn:
+        raise err
+
+    with pytest.RaisesGroup(pytest.RaisesExc(check=lambda e: e is err)):
+        async with _core.open_nursery() as nursery:
+            nursery.start_soon(sleeper)
+            await wait_all_tasks_blocked()
+            nursery.start_soon(child)
+    assert sibling_cancelled
+
+    sibling_cancelled = False
+    with pytest.RaisesGroup(pytest.RaisesExc(check=lambda e: e is err)):
+        async with _core.open_nursery() as nursery:
+            nursery.start_soon(sleeper)
+            await wait_all_tasks_blocked()
+            raise err
+    assert sibling_cancelled
+
+
+def test_collapse_exception_group_deep_nesting() -> None:
+    depth = max(sys.getrecursionlimit() + 100, 2000)
+    leaf = ValueError("leaf")
+    deep_eg: ExceptionGroup[Exception] = ExceptionGroup("g", [leaf])
+    deep_eg.add_note(NONSTRICT_EXCEPTIONGROUP_NOTE)
+    for _ in range(depth):
+        deep_eg = ExceptionGroup("g", [deep_eg])
+        deep_eg.add_note(NONSTRICT_EXCEPTIONGROUP_NOTE)
+
+    assert collapse_exception_group(deep_eg) is leaf
+
+
+def test_split_cancelled_deep_nesting() -> None:
+    depth = max(sys.getrecursionlimit() + 100, 4000)
+
+    def unwrap_leaf(exc: BaseException) -> BaseException:
+        cur = exc
+        while isinstance(cur, BaseExceptionGroup):
+            assert len(cur.exceptions) == 1
+            cur = cur.exceptions[0]
+        return cur
+
+    # All-cancelled deeply nested group
+    cancelled = _core.Cancelled._create()
+    all_cancelled: BaseExceptionGroup[BaseException] = BaseExceptionGroup(
+        "c", [cancelled]
+    )
+    for _ in range(depth):
+        all_cancelled = BaseExceptionGroup("c", [all_cancelled])
+    matched, rest = _split_cancelled(all_cancelled)
+    assert matched is not None
+    assert unwrap_leaf(matched) is cancelled
+    assert rest is None
+
+    # Mixed deeply nested group with notes
+    leaf_err = ValueError("keep")
+    mixed: BaseExceptionGroup[BaseException] = BaseExceptionGroup(
+        "m", [cancelled, leaf_err]
+    )
+    mixed.add_note("root-note")
+    for _ in range(depth):
+        mixed = BaseExceptionGroup("m", [mixed])
+    matched, rest = _split_cancelled(mixed)
+    assert matched is not None
+    assert rest is not None
+    assert unwrap_leaf(matched) is cancelled
+    assert unwrap_leaf(rest) is leaf_err

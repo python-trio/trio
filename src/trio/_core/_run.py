@@ -215,6 +215,88 @@ class IdlePrimedTypes(enum.Enum):
 ################################################################
 
 
+def _safe_exc_repr(exc: BaseException) -> str:
+    """Return ``repr(exc)``, falling back to a summary if ``__repr__`` fails."""
+    try:
+        return repr(exc)
+    except Exception as repr_exc:
+        return (
+            f"<{type(exc).__qualname__} (repr failed: {type(repr_exc).__qualname__})>"
+        )
+
+
+def _derive_with_metadata(
+    group: BaseExceptionGroup[BaseException],
+    excs: list[BaseException],
+) -> BaseExceptionGroup[BaseException]:
+    """Derive a subgroup preserving exception metadata like ``split()``."""
+    derived = group.derive(excs)
+    derived.__cause__ = group.__cause__
+    derived.__context__ = group.__context__
+    derived.__traceback__ = group.__traceback__
+    if hasattr(group, "__notes__"):
+        derived.__notes__ = list(group.__notes__)
+    return derived
+
+
+def _split_cancelled(
+    excgroup: BaseExceptionGroup[BaseException],
+) -> tuple[
+    BaseExceptionGroup[Cancelled] | None,
+    BaseExceptionGroup[BaseException] | None,
+]:
+    """Split ``Cancelled`` exceptions from ``excgroup``, falling back iteratively."""
+    try:
+        return excgroup.split(Cancelled)
+    except RecursionError:
+        pass
+
+    stack: list[
+        tuple[
+            BaseExceptionGroup[BaseException],
+            int,
+            list[BaseException],
+            list[BaseException],
+        ]
+    ] = [(excgroup, 0, [], [])]
+
+    while True:
+        group, idx, matched_excs, unmatched_excs = stack[-1]
+        if idx < len(group.exceptions):
+            child = group.exceptions[idx]
+            stack[-1] = (group, idx + 1, matched_excs, unmatched_excs)
+            if isinstance(child, BaseExceptionGroup):
+                stack.append((child, 0, [], []))
+            elif isinstance(child, Cancelled):
+                matched_excs.append(child)
+            else:
+                unmatched_excs.append(child)
+            continue
+
+        stack.pop()
+        if not matched_excs:
+            matched_node: BaseExceptionGroup[BaseException] | None = None
+            unmatched_node: BaseExceptionGroup[BaseException] | None = group
+        elif not unmatched_excs:
+            matched_node = group
+            unmatched_node = None
+        else:
+            matched_node = _derive_with_metadata(group, matched_excs)
+            unmatched_node = _derive_with_metadata(group, unmatched_excs)
+
+        if not stack:
+            return (
+                cast("BaseExceptionGroup[Cancelled] | None", matched_node),
+                unmatched_node,
+            )
+
+        _, _, parent_matched, parent_unmatched = stack[-1]
+        if matched_node is not None:
+            parent_matched.append(matched_node)
+        if unmatched_node is not None:
+            parent_unmatched.append(unmatched_node)
+
+
 def collapse_exception_group(
     excgroup: BaseExceptionGroup[BaseException],
 ) -> BaseException:
@@ -222,29 +304,48 @@ def collapse_exception_group(
     exception.
 
     """
-    exceptions = list(excgroup.exceptions)
-    modified = False
-    for i, exc in enumerate(exceptions):
-        if isinstance(exc, BaseExceptionGroup):
-            new_exc = collapse_exception_group(exc)
-            if new_exc is not exc:
-                modified = True
-                exceptions[i] = new_exc
+    # Iterative post-order traversal avoids RecursionError on deeply nested
+    # exception groups (for example from deeply nested recursive nurseries).
+    stack: list[
+        tuple[BaseExceptionGroup[BaseException], int, list[BaseException], bool]
+    ] = [(excgroup, 0, list(excgroup.exceptions), False)]
+    while True:
+        group, idx, exceptions, modified = stack[-1]
+        while idx < len(exceptions) and not isinstance(
+            exceptions[idx], BaseExceptionGroup
+        ):
+            idx += 1
+        if idx < len(exceptions):
+            child = exceptions[idx]
+            assert isinstance(child, BaseExceptionGroup)
+            stack[-1] = (group, idx, exceptions, modified)
+            stack.append((child, 0, list(child.exceptions), False))
+            continue
 
-    if (
-        len(exceptions) == 1
-        and isinstance(excgroup, BaseExceptionGroup)
-        and NONSTRICT_EXCEPTIONGROUP_NOTE in getattr(excgroup, "__notes__", ())
-    ):
-        exceptions[0].__traceback__ = concat_tb(
-            excgroup.__traceback__,
-            exceptions[0].__traceback__,
-        )
-        return exceptions[0]
-    elif modified:
-        return excgroup.derive(exceptions)
-    else:
-        return excgroup
+        stack.pop()
+        if (
+            len(exceptions) == 1
+            and isinstance(group, BaseExceptionGroup)
+            and NONSTRICT_EXCEPTIONGROUP_NOTE in getattr(group, "__notes__", ())
+        ):
+            collapsed: BaseException = exceptions[0]
+            collapsed.__traceback__ = concat_tb(
+                group.__traceback__,
+                collapsed.__traceback__,
+            )
+        elif modified:
+            collapsed = group.derive(exceptions)
+        else:
+            collapsed = group
+
+        if not stack:
+            return collapsed
+
+        parent_group, parent_idx, parent_excs, parent_modified = stack[-1]
+        if collapsed is not parent_excs[parent_idx]:
+            parent_excs[parent_idx] = collapsed
+            parent_modified = True
+        stack[-1] = (parent_group, parent_idx + 1, parent_excs, parent_modified)
 
 
 @attrs.define(eq=False)
@@ -683,7 +784,7 @@ class CancelScope:
                 self.cancelled_caught = True
                 exc = None
             elif isinstance(exc, BaseExceptionGroup):
-                matched, exc = exc.split(Cancelled)
+                matched, exc = _split_cancelled(exc)
                 if matched:
                     self.cancelled_caught = True
 
@@ -1257,14 +1358,16 @@ class Nursery(metaclass=NoPublicConstructor):
             # We're abandoned by misnested nurseries, the result of the task is lost.
             return
         if isinstance(outcome, Error):
-            self._add_exc(
-                outcome.error,
-                CancelReason(
+            reason = (
+                None
+                if self.cancel_scope._cancel_called
+                else CancelReason(
                     source="nursery",
                     source_task=repr(task),
-                    reason=f"child task raised exception {outcome.error!r}",
-                ),
+                    reason=f"child task raised exception {_safe_exc_repr(outcome.error)}",
+                )
             )
+            self._add_exc(outcome.error, reason)
         self._check_nursery_closed()
 
     async def _nested_child_finished(
@@ -1274,14 +1377,19 @@ class Nursery(metaclass=NoPublicConstructor):
         # Returns ExceptionGroup instance (or any exception if the nursery is in loose mode
         # and there is just one contained exception) if there are pending exceptions
         if nested_child_exc is not None:
-            self._add_exc(
-                nested_child_exc,
-                reason=CancelReason(
+            reason = (
+                None
+                if self.cancel_scope._cancel_called
+                else CancelReason(
                     source="nursery",
                     source_task=repr(self._parent_task),
-                    reason=f"Code block inside nursery contextmanager raised exception {nested_child_exc!r}",
-                ),
+                    reason=(
+                        "Code block inside nursery contextmanager raised exception "
+                        f"{_safe_exc_repr(nested_child_exc)}"
+                    ),
+                )
             )
+            self._add_exc(nested_child_exc, reason=reason)
         self._nested_child_running = False
         self._check_nursery_closed()
 
