@@ -487,6 +487,17 @@ def wrap_file(file: FileT) -> AsyncIOWrapper[FileT]:
     """This wraps any file object in a wrapper that provides an asynchronous
     file object interface.
 
+    Closing the returned async file object (via :meth:`~trio.abc.AsyncResource.aclose`
+    or ``async with``) also closes the wrapped ``file`` by calling its ``close()``
+    method. Unlike standard synchronous file objects, the wrapper has no
+    destructor, so garbage-collecting the wrapper does not automatically close
+    ``file`` (though ``file``'s own destructor may still run if no other
+    references to it exist). Because operations are forwarded directly to
+    ``file`` via :func:`trio.to_thread.run_sync`, you can continue using ``file``
+    directly while it is wrapped, provided you do not access it concurrently
+    with an in-flight async operation on the wrapper unless ``file`` is
+    thread-safe.
+
     Args:
         file: a :term:`file object`
 

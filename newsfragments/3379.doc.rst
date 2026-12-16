@@ -1,0 +1,1 @@
+Clarified :func:`trio.wrap_file` documentation regarding closing the wrapped synchronous file object, lack of a ``__del__`` destructor on the wrapper, and direct use of the wrapped file object.

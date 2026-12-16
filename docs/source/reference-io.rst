@@ -699,7 +699,11 @@ Asynchronous file objects
      managers. Like all :meth:`~trio.abc.AsyncResource.aclose`
      methods, the ``aclose`` method on async file objects is
      guaranteed to close the file before returning, even if it is
-     cancelled or otherwise raises an error.
+     cancelled or otherwise raises an error. Calling ``aclose()``
+     (or exiting ``async with``) delegates to ``.close()`` on the
+     wrapped synchronous file object. Async file objects do not define
+     a destructor (``__del__``), so garbage-collecting the wrapper does
+     not automatically close the wrapped file object.
 
    * Using the same async file object from multiple tasks
      simultaneously: because the async methods on async file objects
@@ -712,6 +716,11 @@ Asynchronous file objects
      mode: `binary mode files are task-safe/thread-safe, text mode
      files are not
      <https://docs.python.org/3/library/io.html#multi-threading>`__.
+     This same restriction applies if you continue to use the
+     underlying synchronous file object directly while it is wrapped:
+     you may call its methods directly, but not concurrently with an
+     in-flight async method on the wrapper unless the underlying
+     object is thread-safe.
 
    * Async file objects can be used as async iterators to iterate over
      the lines of the file:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import importlib
 import io
 import os
@@ -267,3 +268,24 @@ async def test_detach_rewraps_asynciobase(tmp_path: pathlib.Path) -> None:
 
         assert isinstance(detached, AsyncIOWrapper)
         assert detached.wrapped is raw
+
+
+async def test_wrap_file_sync_object_lifecycle() -> None:
+    sync_file = io.StringIO("hello ")
+    async_file = trio.wrap_file(sync_file)
+
+    # Sync file object remains usable while wrapped.
+    sync_file.seek(0, io.SEEK_END)
+    sync_file.write("world")
+    sync_file.seek(0)
+    assert await async_file.read() == "hello world"
+
+    # Garbage-collecting the wrapper does not close the sync file object.
+    del async_file
+    gc.collect()
+    assert not sync_file.closed
+
+    # Closing the wrapper closes the wrapped sync file object.
+    async_file = trio.wrap_file(sync_file)
+    await async_file.aclose()
+    assert sync_file.closed
