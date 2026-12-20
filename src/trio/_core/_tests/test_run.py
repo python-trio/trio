@@ -3023,3 +3023,31 @@ def test_trio_context_detection() -> None:
             await _core.wait_task_rescheduled(inner_abort)
 
     _core.run(main)
+
+
+def test_cancelled_context_not_leaked_from_other_task() -> None:
+    # Regression test for https://github.com/python-trio/trio/issues/2649
+    cscope = _core.CancelScope()
+    captured_exc: _core.Cancelled | None = None
+
+    async def waiter() -> None:
+        nonlocal captured_exc
+        with cscope:
+            try:
+                await _core.wait_task_rescheduled(lambda _: _core.Abort.SUCCEEDED)
+            except _core.Cancelled as exc:
+                captured_exc = exc
+                raise
+
+    async def main() -> None:
+        async with _core.open_nursery() as nursery:
+            nursery.start_soon(waiter)
+            await _core.checkpoint()
+            try:
+                raise RuntimeError("whoops")
+            except RuntimeError:
+                cscope.cancel()
+
+    _core.run(main)
+    assert captured_exc is not None
+    assert captured_exc.__context__ is None

@@ -1637,7 +1637,10 @@ class Task(metaclass=NoPublicConstructor):  # type: ignore[explicit-any]
         # whether we succeeded or failed.
         self._abort_func = None
         if success is Abort.SUCCEEDED:
-            self._runner.reschedule(self, capture(raise_cancel))
+            error = capture(raise_cancel)
+            assert isinstance(error, Error)
+            error.error.__context__ = None
+            self._runner.reschedule(self, error)
 
     def _attempt_delivery_of_any_pending_cancel(self) -> None:
         if self._abort_func is None:
