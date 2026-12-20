@@ -1,1 +1,1 @@
-Prevent :exc:`Cancelled.__context__` from leaking an active exception from another task when cancelling via :meth:`Task._attempt_abort`.
+Prevent ``__context__`` on :exc:`trio.Cancelled` from leaking an active exception from another task when cancelling a parked task synchronously.

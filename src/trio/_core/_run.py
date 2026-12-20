@@ -1640,7 +1640,11 @@ class Task(metaclass=NoPublicConstructor):  # type: ignore[explicit-any]
             error = capture(raise_cancel)
             assert isinstance(error, Error)
             error.error.__context__ = None
-            self._runner.reschedule(self, error)
+            try:
+                self._runner.reschedule(self, error)
+            finally:
+                # Break reference cycle between this frame and error's traceback
+                del error
 
     def _attempt_delivery_of_any_pending_cancel(self) -> None:
         if self._abort_func is None:
