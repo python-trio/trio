@@ -56,6 +56,7 @@ Database
 Cloud Services
 --------------
 * `capo <https://github.com/kap-sh/capo>`__ - Community-driven AWS SDK for Python.
+* `trio-paymos <https://github.com/Paymos-labs/trio-paymos>`__ - Structured-concurrency async client, real-time invoice watcher, and HMAC-SHA256 webhook verifier for `Paymos <https://paymos.io/>`__.
 
 IOT
 ---
