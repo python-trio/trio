@@ -172,6 +172,8 @@ def autodoc_process_signature(
 logger = getLogger("trio")
 UNDOCUMENTED = {
     "trio._subprocess.HasFileno.fileno",
+    # attrs fields don't expose their #: comments to autodoc as docstrings.
+    "trio.lowlevel.ParkingLot.broken_by",
 }
 
 
