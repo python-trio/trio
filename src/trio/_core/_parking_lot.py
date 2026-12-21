@@ -151,6 +151,7 @@ class ParkingLot:
     # {task: None}, we just want a deque where we can quickly delete random
     # items
     _parked: OrderedDict[Task, None] = attrs.field(factory=OrderedDict, init=False)
+    #: Tasks that have broken this parking lot, in the order they called :meth:`break_lot`.
     broken_by: list[Task] = attrs.field(factory=list, init=False)
 
     def __len__(self) -> int:
