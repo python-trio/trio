@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
 import os
 import sys
 import threading
@@ -20,6 +22,33 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
     from outcome import Outcome
+
+
+def test_freebsd_uses_thr_library(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    loaded: list[str | None] = []
+
+    def find_library(name: str) -> str | None:
+        calls.append(name)
+        return "libthr.so.3" if name == "thr" else None
+
+    class FakeLibrary:
+        def pthread_setname_np(self) -> None:
+            pass
+
+    fake_library = FakeLibrary()
+
+    def cdll(name: str | None) -> FakeLibrary:
+        loaded.append(name)
+        return fake_library
+
+    monkeypatch.setattr(sys, "platform", "freebsd15")
+    monkeypatch.setattr(ctypes.util, "find_library", find_library)
+    monkeypatch.setattr(ctypes, "CDLL", cdll)
+
+    assert _thread_cache.get_os_thread_name_func() is not None
+    assert calls == ["thr"]
+    assert loaded == ["libthr.so.3"]
 
 
 def test_thread_cache_basics() -> None:

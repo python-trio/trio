@@ -51,7 +51,13 @@ def get_os_thread_name_func() -> Callable[[int | None, str], None] | None:
 
     # find the pthread library
     # this will fail on windows and musl
-    libpthread_path = ctypes.util.find_library("pthread")
+    # On FreeBSD the threads library is libthr; looking up "pthread" makes
+    # ctypes fall back to invoking the C compiler, linker, and objdump.
+    libpthread_path = None
+    if sys.platform.startswith("freebsd"):
+        libpthread_path = ctypes.util.find_library("thr")
+    if not libpthread_path:
+        libpthread_path = ctypes.util.find_library("pthread")
     if not libpthread_path:
         # musl includes pthread functions directly in libc.so
         # (but note that find_library("c") does not work on musl,
