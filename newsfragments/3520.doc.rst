@@ -1,1 +1,1 @@
-Document that `notify_closing` must be called before closing the object; calling it after close is only a best-effort fallback and is not guaranteed to work on all platforms.
+Document that ``notify_closing`` must be called before closing the object; calling it after close is only a best-effort fallback and is not guaranteed to work on all platforms.
