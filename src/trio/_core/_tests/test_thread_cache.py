@@ -32,9 +32,12 @@ def test_freebsd_uses_thr_library(monkeypatch: pytest.MonkeyPatch) -> None:
         calls.append(name)
         return "libthr.so.3" if name == "thr" else None
 
+    class FakeFunction:
+        pass
+
     class FakeLibrary:
-        def pthread_setname_np(self) -> None:
-            pass
+        def __init__(self) -> None:
+            self.pthread_setname_np = FakeFunction()
 
     fake_library = FakeLibrary()
 
