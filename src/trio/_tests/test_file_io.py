@@ -79,6 +79,10 @@ def test_dir_matches_wrapped(
     )
 
 
+def test_asynciowrapper_is_exported() -> None:
+    assert trio.AsyncIOWrapper is AsyncIOWrapper
+
+
 def test_unsupported_not_forwarded() -> None:
     class FakeFile(io.RawIOBase):
         def unsupported_attr(self) -> None:  # pragma: no cover

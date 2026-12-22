@@ -668,6 +668,9 @@ Asynchronous file objects
 
 .. autofunction:: wrap_file(file)
 
+.. autoclass:: AsyncIOWrapper
+   :members:
+
 .. interface:: Asynchronous file interface
 
    Trio's asynchronous file objects have an interface that
