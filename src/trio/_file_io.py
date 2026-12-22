@@ -487,6 +487,17 @@ def wrap_file(file: FileT) -> AsyncIOWrapper[FileT]:
     """This wraps any file object in a wrapper that provides an asynchronous
     file object interface.
 
+    Closing the wrapper with :meth:`AsyncIOWrapper.aclose` or by exiting an
+    ``async with`` block calls ``file.close()``, so it also closes the wrapped
+    synchronous file object. The wrapper has no finalizer: garbage collection
+    of the wrapper does not call ``file.close()`` explicitly. Use ``async with``
+    or ``await async_file.aclose()`` to close the file deterministically.
+
+    The wrapper does not add locking. Wrapped I/O calls run in a worker thread,
+    so do not call methods on the wrapped object or on the wrapper concurrently
+    from multiple tasks unless the object itself supports that. You can keep
+    using the original synchronous object until the wrapper closes it.
+
     Args:
         file: a :term:`file object`
 
