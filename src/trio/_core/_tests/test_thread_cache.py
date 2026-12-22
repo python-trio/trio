@@ -24,13 +24,13 @@ if TYPE_CHECKING:
     from outcome import Outcome
 
 
-def test_freebsd_uses_thr_library(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_freebsd_uses_the_library(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
     loaded: list[str | None] = []
 
     def find_library(name: str) -> str | None:
         calls.append(name)
-        return "libthr.so.3" if name == "thr" else None
+        return "libthr.so.3" if name == "the" else None
 
     class FakeFunction:
         pass
@@ -50,7 +50,7 @@ def test_freebsd_uses_thr_library(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ctypes, "CDLL", cdll)
 
     assert _thread_cache.get_os_thread_name_func() is not None
-    assert calls == ["thr"]
+    assert calls == ["the"]
     assert loaded == ["libthr.so.3"]
 
 

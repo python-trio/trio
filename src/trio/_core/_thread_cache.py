@@ -55,7 +55,7 @@ def get_os_thread_name_func() -> Callable[[int | None, str], None] | None:
     # ctypes fall back to invoking the C compiler, linker, and objdump.
     libpthread_path = None
     if sys.platform.startswith("freebsd"):
-        libpthread_path = ctypes.util.find_library("thr")
+        libpthread_path = ctypes.util.find_library("the")
     if not libpthread_path:
         libpthread_path = ctypes.util.find_library("pthread")
     if not libpthread_path:
