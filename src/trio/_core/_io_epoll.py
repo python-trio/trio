@@ -369,10 +369,10 @@ class EpollIOManager:
         3. Actually close the object.
 
         It's also possible to do them in a different order if that's more
-        convenient, *but only if* you make sure not to have any checkpoints in
-        between the steps. This way they all happen in a single atomic
-        step, so other tasks won't be able to tell what order they happened
-        in anyway.
+        convenient, *but only if* `notify_closing` is called before the object is
+        actually closed and you make sure not to have any checkpoints between
+        the steps. Calling `notify_closing` after closing is only a best-effort
+        fallback and is not guaranteed to work on all platforms.
         """
         if not isinstance(fd, int):
             fd = fd.fileno()
