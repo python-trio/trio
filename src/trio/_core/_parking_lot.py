@@ -146,6 +146,12 @@ class ParkingLot:
     the number of parked tasks, and ``if parking_lot: ...`` to check whether
     there are any parked tasks.
 
+    .. attribute:: broken_by
+
+       A list of the :class:`Task` objects that caused this parking lot to
+       break, in the order they were recorded. It is empty as long as the lot
+       has not been broken. See :meth:`break_lot`.
+
     """
 
     # {task: None}, we just want a deque where we can quickly delete random

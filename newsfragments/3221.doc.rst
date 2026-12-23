@@ -1,0 +1,1 @@
+Added docstrings for ``HasFileno.fileno`` and :attr:`trio.lowlevel.ParkingLot.broken_by`.
