@@ -957,6 +957,7 @@ async def test_send_to_closed_local_port(server_ctx: SSL.Context) -> None:
                 assert await channel.receive() == b"xxx"
                 nursery.cancel_scope.cancel()
 
+
 async def test_stupidly_long_clienthello(
     server_ctx: SSL.Context, client_ctx: SSL.Context, autojump_clock: trio.abc.Clock
 ) -> None:
@@ -970,6 +971,8 @@ async def test_stupidly_long_clienthello(
         with endpoint() as client_endpoint:
             client_channel = client_endpoint.connect(address, client_ctx)
 
-            with pytest.warns(UserWarning):
+            with pytest.warns(
+                UserWarning, match="OpenSSL is sending too large a client_hello"
+            ):
                 with trio.move_on_after(1):
                     await client_channel.do_handshake()
