@@ -415,7 +415,6 @@ async def test_server_socket_doesnt_crash_on_garbage(
                     msg_len=10,
                     msg_seq=0,
                     frag_offset=0,
-                    frag_len=10,
                     frag=bytes(10),
                 ),
             ),
@@ -440,7 +439,6 @@ async def test_server_socket_doesnt_crash_on_garbage(
                     msg_len=20,
                     msg_seq=0,
                     frag_offset=0,
-                    frag_len=10,
                     frag=bytes(10),
                 ),
             ),
@@ -458,7 +456,6 @@ async def test_server_socket_doesnt_crash_on_garbage(
                     msg_len=20,
                     msg_seq=0,
                     frag_offset=0,
-                    frag_len=10,
                     frag=bytes(10),
                 ),
             )

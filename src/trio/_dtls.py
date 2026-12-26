@@ -114,7 +114,7 @@ EPOCH_MASK = 0xFFFF << (6 * 8)
 # Conventions:
 # - All functions that handle network data end in _untrusted.
 # - All functions end in _untrusted MUST make sure that bad data from the
-#   network cannot *only* cause BadPacket to be raised. No IndexError or
+#   network can *only* cause BadPacket to be raised. No IndexError or
 #   struct.error or whatever.
 class BadPacket(Exception):
     pass
@@ -156,16 +156,12 @@ def is_client_hello_untrusted(packet: bytes) -> bool:
 RECORD_HEADER = struct.Struct("!B2sQH")
 
 
-def to_hex(data: bytes) -> str:  # pragma: no cover
-    return data.hex()
-
-
 @attrs.frozen
 class Record:
     content_type: int
-    version: bytes = attrs.field(repr=to_hex)
+    version: bytes = attrs.field(repr=bytes.hex)
     epoch_seqno: int
-    payload: bytes = attrs.field(repr=to_hex)
+    payload: bytes = attrs.field(repr=bytes.hex)
 
 
 def records_untrusted(packet: bytes) -> Iterator[Record]:
@@ -176,7 +172,8 @@ def records_untrusted(packet: bytes) -> Iterator[Record]:
         # Marked as no-cover because at time of writing, this code is unreachable
         # (records_untrusted only gets called on packets that are either trusted or that
         # have passed is_client_hello_untrusted, which filters out short packets)
-        except struct.error as exc:  # pragma: no cover
+        # TODO: this *can* be tested by constructing ClientHello <> shortpkt
+        except struct.error as exc:  # TODO: test this line
             raise BadPacket("invalid record header") from exc
         i += RECORD_HEADER.size
         payload = packet[i : i + payload_len]
@@ -211,8 +208,7 @@ class HandshakeFragment:
     msg_len: int
     msg_seq: int
     frag_offset: int
-    frag_len: int
-    frag: bytes = attrs.field(repr=to_hex)
+    frag: bytes = attrs.field(repr=bytes.hex)
 
 
 def decode_handshake_fragment_untrusted(payload: bytes) -> HandshakeFragment:
@@ -240,7 +236,6 @@ def decode_handshake_fragment_untrusted(payload: bytes) -> HandshakeFragment:
         msg_len,
         msg_seq,
         frag_offset,
-        frag_len,
         frag,
     )
 
@@ -251,7 +246,7 @@ def encode_handshake_fragment(hsf: HandshakeFragment) -> bytes:
         hsf.msg_len.to_bytes(3, "big"),
         hsf.msg_seq,
         hsf.frag_offset.to_bytes(3, "big"),
-        hsf.frag_len.to_bytes(3, "big"),
+        len(hsf.frag).to_bytes(3, "big"),
     )
     return hs_header + hsf.frag
 
@@ -276,7 +271,7 @@ def decode_client_hello_untrusted(packet: bytes) -> tuple[int, bytes, bytes]:
         # until after we get a valid ClientHello.
         if fragment.frag_offset != 0:
             raise BadPacket("fragmented ClientHello")
-        if fragment.frag_len != fragment.msg_len:
+        if len(fragment.frag) != fragment.msg_len:
             raise BadPacket("fragmented ClientHello")
 
         # As per RFC 6347:
@@ -327,19 +322,19 @@ def decode_client_hello_untrusted(packet: bytes) -> tuple[int, bytes, bytes]:
 
 @attrs.frozen
 class HandshakeMessage:
-    record_version: bytes = attrs.field(repr=to_hex)
+    record_version: bytes = attrs.field(repr=bytes.hex)
     msg_type: HandshakeType
     msg_seq: int
-    body: bytearray = attrs.field(repr=to_hex)
+    body: bytearray = attrs.field(repr=bytearray.hex)
 
 
 # ChangeCipherSpec is part of the handshake, but it's not a "handshake
 # message" and can't be fragmented the same way. Sigh.
 @attrs.frozen
 class PseudoHandshakeMessage:
-    record_version: bytes = attrs.field(repr=to_hex)
+    record_version: bytes = attrs.field(repr=bytes.hex)
     content_type: int
-    payload: bytes = attrs.field(repr=to_hex)
+    payload: bytes = attrs.field(repr=bytes.hex)
 
 
 # The final record in a handshake is Finished, which is encrypted, can't be fragmented
@@ -403,7 +398,7 @@ def decode_volley_trusted(
             assert len(msg.body) == fragment.msg_len
 
             msg.body[
-                fragment.frag_offset : fragment.frag_offset + fragment.frag_len
+                fragment.frag_offset : fragment.frag_offset + len(fragment.frag)
             ] = fragment.frag
 
     return messages
@@ -651,7 +646,6 @@ def challenge_for(
         msg_len=len(body),
         msg_seq=0,
         frag_offset=0,
-        frag_len=len(body),
         frag=body,
     )
     payload = encode_handshake_fragment(hs)
