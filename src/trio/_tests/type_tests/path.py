@@ -48,7 +48,8 @@ def sync_attrs(path: trio.Path) -> None:
     assert_type(path.as_uri(), str)
     assert_type(path.is_absolute(), bool)
     assert_type(path.is_relative_to(path), bool)
-    assert_type(path.is_reserved(), bool)
+    if sys.version_info < (3, 15):
+        assert_type(path.is_reserved(), bool)
     assert_type(path.joinpath(path, "folder"), trio.Path)
     assert_type(path.match("*.py"), bool)
     assert_type(path.relative_to("/usr"), trio.Path)
@@ -66,6 +67,8 @@ async def async_attrs(path: trio.Path) -> None:
     assert_type(await path.chmod(0o777), None)
     assert_type(await path.exists(), bool)
     assert_type(await path.expanduser(), trio.Path)
+    if sys.version_info >= (3, 13):
+        assert_type(await path.full_match("*.py"), bool)
     for result in await path.glob("*.py"):
         assert_type(result, trio.Path)
     if sys.platform != "win32":
