@@ -262,7 +262,8 @@ class Path(pathlib.PurePath):
     if sys.version_info < (3, 12):
         link_to = _wrap_method(pathlib.Path.link_to)
     if sys.version_info >= (3, 13):
-        full_match = _wrap_method(pathlib.Path.full_match)
+        # Trio's full_match is already async, unlike PurePath.full_match.
+        full_match = _wrap_method(pathlib.Path.full_match)  # type: ignore[assignment]
 
     def as_uri(self) -> str:
         return self._wrapped_cls(self).as_uri()
