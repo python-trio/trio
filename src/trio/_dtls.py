@@ -1001,6 +1001,18 @@ class DTLSChannel(trio.abc.Channel[bytes], metaclass=NoPublicConstructor):
                 # -- at this point, we need to either send or re-send a volley --
                 assert volley_messages
                 self._check_replaced()
+
+                for volley_message in volley_messages:
+                    if isinstance(volley_message, HandshakeMessage) and volley_message.msg_type == HandshakeType.client_hello:
+                        if len(self._record_encoder.encode_volley([volley_message], self._handshake_mtu)) != 1:
+                            warnings.warn(
+                                "OpenSSL is sending too large a client_hello "
+                                f"(expected at most {self._handshake_mtu} "
+                                "bytes), try decreasing how many extensions "
+                                "you use. For example, set the OP_NO_TLSv1_3 "
+                                "openssl option."
+                            )
+
                 await self._send_volley(volley_messages)
                 # -- then this is where we wait for a reply --
                 self.endpoint._ensure_receive_loop()
