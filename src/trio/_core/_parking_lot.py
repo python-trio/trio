@@ -151,7 +151,18 @@ class ParkingLot:
     # {task: None}, we just want a deque where we can quickly delete random
     # items
     _parked: OrderedDict[Task, None] = attrs.field(factory=OrderedDict, init=False)
-    broken_by: list[Task] = attrs.field(factory=list, init=False)
+    _broken_by: list[Task] = attrs.field(factory=list, init=False)
+
+    @property
+    def broken_by(self) -> list[Task]:
+        """The tasks that broke this parking lot, in the order they broke it.
+
+        A task is added to this list when it calls :meth:`break_lot`, or when it
+        exits while registered with :func:`add_parking_lot_breaker`. The same task
+        can appear more than once. When the list is non-empty, any attempt to park
+        in this lot raises :exc:`trio.BrokenResourceError`.
+        """
+        return self._broken_by
 
     def __len__(self) -> int:
         """Returns the number of parked tasks."""
