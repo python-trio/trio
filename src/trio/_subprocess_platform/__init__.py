@@ -96,24 +96,24 @@ try:
     elif os.name == "nt":
         import msvcrt
 
-        # This isn't exported or documented, but it's also not
-        # underscore-prefixed, and seems kosher to use. The asyncio docs
-        # for 3.5 included an example that imported socketpair from
-        # windows_utils (before socket.socketpair existed on Windows), and
-        # when asyncio.windows_utils.socketpair was removed in 3.7, the
-        # removal was mentioned in the release notes.
-        from asyncio.windows_utils import pipe as windows_pipe
-
-        from .._windows_pipes import PipeReceiveStream, PipeSendStream
+        # Deliberately not asyncio.windows_utils.pipe: importing that drags in
+        # all of asyncio just to build a pipe pair, which is a sizeable chunk
+        # of trio's import time on Windows and nothing trio otherwise needs.
+        # See #3551.
+        from .._windows_pipes import (
+            PipeReceiveStream,
+            PipeSendStream,
+            create_pipe,
+        )
 
         def create_pipe_to_child_stdin() -> tuple[PipeSendStream, int]:
             # for stdin, we want the write end (our end) to use overlapped I/O
-            rh, wh = windows_pipe(overlapped=(False, True))
+            rh, wh = create_pipe(overlapped=(False, True))
             return PipeSendStream(wh), msvcrt.open_osfhandle(rh, os.O_RDONLY)
 
         def create_pipe_from_child_output() -> tuple[PipeReceiveStream, int]:
             # for stdout/err, it's the read end that's overlapped
-            rh, wh = windows_pipe(overlapped=(True, False))
+            rh, wh = create_pipe(overlapped=(True, False))
             return PipeReceiveStream(rh), msvcrt.open_osfhandle(wh, 0)
 
     else:  # pragma: no cover
