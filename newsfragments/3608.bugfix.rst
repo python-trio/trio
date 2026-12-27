@@ -1,0 +1,1 @@
+Trio now warns if you are sending too long a DTLS ClientHello, since they should not be fragmented.

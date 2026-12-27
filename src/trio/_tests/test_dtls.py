@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import random
 from contextlib import asynccontextmanager
-from itertools import count
+from itertools import count, product
 from typing import TYPE_CHECKING, NoReturn
 
 import attrs
@@ -415,7 +415,6 @@ async def test_server_socket_doesnt_crash_on_garbage(
                     msg_len=10,
                     msg_seq=0,
                     frag_offset=0,
-                    frag_len=10,
                     frag=bytes(10),
                 ),
             ),
@@ -440,7 +439,6 @@ async def test_server_socket_doesnt_crash_on_garbage(
                     msg_len=20,
                     msg_seq=0,
                     frag_offset=0,
-                    frag_len=10,
                     frag=bytes(10),
                 ),
             ),
@@ -458,7 +456,6 @@ async def test_server_socket_doesnt_crash_on_garbage(
                     msg_len=20,
                     msg_seq=0,
                     frag_offset=0,
-                    frag_len=10,
                     frag=bytes(10),
                 ),
             )
@@ -959,3 +956,23 @@ async def test_send_to_closed_local_port(server_ctx: SSL.Context) -> None:
                 await channel.send(b"xxx")
                 assert await channel.receive() == b"xxx"
                 nursery.cancel_scope.cancel()
+
+
+async def test_stupidly_long_clienthello(
+    server_ctx: SSL.Context, client_ctx: SSL.Context, autojump_clock: trio.abc.Clock
+) -> None:
+    split = (b"a", b"b")
+    client_ctx.set_alpn_protos([b"".join(combo) for combo in product(split, repeat=10)])
+
+    async with dtls_echo_server(server_ctx=server_ctx) as (
+        _server_endpoint,
+        address,
+    ):
+        with endpoint() as client_endpoint:
+            client_channel = client_endpoint.connect(address, client_ctx)
+
+            with pytest.warns(
+                UserWarning, match="OpenSSL is sending too large a client_hello"
+            ):
+                with trio.move_on_after(1):
+                    await client_channel.do_handshake()
