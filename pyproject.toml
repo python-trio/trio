@@ -145,12 +145,12 @@ select = [
     "YTT",   # flake8-2020
 ]
 extend-ignore = [
-    "builtin-argument-shadowing",             # A002
+    "builtin-parameter-shadowing",             # A002
     "any-type",                               # ANN401 (mypy's `disallow_any_explicit` is better)
     "module-import-not-at-top-of-file",       # E402(usually OS-specific)
     "line-too-long",                          # E501
-    "undefined-local-with-import-star",       # F403
-    "undefined-local-with-import-star-usage", # F405
+    "star-import",       # F403
+    "possibly-undefined-name-with-star-import", # F405
     "try-except-in-loop",                     # PERF203(not always possible to refactor)
     "pytest-raises-with-multiple-statements", # PT012 multiple statements in pytest.raises block
     "multiple-with-statements",               # SIM117 (messes up lots of context-based stuff and looks bad)
