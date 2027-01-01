@@ -120,27 +120,17 @@ class Event:
 
 
 class _HasAcquireRelease(Protocol):
-    """Only classes with acquire() and release() can use the mixin's implementations."""
-
     async def acquire(self) -> object:
-        """Acquire the resource (lock).
-
-        See docs for :class:`~trio.Lock` and :class:`~trio.StrictFIFOLock` for usage details.
-        """
+        """Acquire the resource."""
 
     def release(self) -> object:
-        """Release the resource (unlock).
-
-        See docs for :class:`~trio.Lock` and :class:`~trio.StrictFIFOLock` for usage details.
-        """
+        """Release the resource."""
 
 
 class AsyncContextManagerMixin:
-    """An async context manager base class.
+    """Makes a class an async context manager.
 
-    Should be used with the ``_HasAcquireRelease`` Protocol.
-    Calls ``await self.acquire()`` on entry and ``self.release()`` on exit,
-    adding :exc:`KeyboardInterrupt` protection support.
+    Subclasses should implement ``acquire`` and ``release``.
     """
 
     @enable_ki_protection
