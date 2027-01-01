@@ -217,6 +217,9 @@ jobs:
           architecture: '${{ matrix.arch }}'
           allow-prereleases: true
           check-latest: true
+      - name: Install unzip (temporary)
+        shell: pwsh
+        run: choco install unzip -y --no-progress
       - name: Run tests
         run: ./ci.sh
         shell: bash
