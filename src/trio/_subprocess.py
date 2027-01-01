@@ -99,7 +99,7 @@ class HasFileno(Protocol):
     """Represents any file-like object that has a file descriptor."""
 
     def fileno(self) -> int:
-        """Return the file descriptor."""
+        """Get the underlying file descriptor."""
         ...
 
 

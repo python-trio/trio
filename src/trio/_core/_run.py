@@ -1488,15 +1488,11 @@ class Nursery(metaclass=NoPublicConstructor):
 @final
 @attrs.define(eq=False, repr=False)
 class Task(metaclass=NoPublicConstructor):  # type: ignore[explicit-any]
-    """A ``Task`` object represents a concurrent "thread" of execution.
+    """A :class:`Task` object represents a concurrent "thread" of execution.
 
-    See the :class:`~trio.lowlevel.Task` entry in Trio's lowlevel module docs for a detailed description.
-    Trio's task primitive wraps a coroutine (`types.CoroutineType`),
-    adding more functionality for stopping and resuming tasks,
-    for scheduling and canceling tasks,
-    for associating a ``Task`` with a ``Runner`` and context variables.
-    A ``Task`` can belong to a :class:`~trio.Nursery` and can spawn
-    its own child nurseries. See :class:`~trio.Nursery` docs for more information.
+    It has no public constructor; Trio internally creates a :class:`Task`
+    object for each call to ``nursery.start(...)`` or
+    ``nursery.start_soon(...)``.
     """
 
     _parent_nursery: Nursery | None
