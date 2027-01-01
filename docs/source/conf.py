@@ -170,11 +170,7 @@ def autodoc_process_signature(
     return signature, return_annotation
 
 
-# currently undocumented things
 logger = getLogger("trio")
-UNDOCUMENTED = {
-    "trio.lowlevel.ParkingLot.broken_by",
-}
 
 
 def autodoc_process_docstring(
@@ -186,16 +182,7 @@ def autodoc_process_docstring(
     lines: list[str],
 ) -> None:
     if not lines:
-        # TODO: document these and remove them from here
-        if name in UNDOCUMENTED:
-            return
-
         logger.warning(f"{name} has no docstring")
-    else:
-        if name in UNDOCUMENTED:
-            logger.warning(
-                f"outdated list of undocumented things in docs/source/conf.py: {name!r} has a docstring"
-            )
 
 
 def setup(app: Sphinx) -> None:

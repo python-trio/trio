@@ -481,7 +481,6 @@ Wait queue abstraction
 
 .. autoclass:: ParkingLot
    :members:
-   :undoc-members:
 
 .. autoclass:: ParkingLotStatistics
    :members:
