@@ -4,12 +4,12 @@ import contextlib
 import select
 import sys
 from collections import defaultdict
-from typing import TYPE_CHECKING, Literal, TypeAlias
+from typing import TYPE_CHECKING, TypeAlias
 
 import attrs
 
 from .. import _core
-from ._io_common import wake_all
+from ._io_common import _EpollStatistics, wake_all
 from ._run import Task, _public
 from ._wakeup_socketpair import WakeupSocketpair
 
@@ -29,39 +29,6 @@ assert not TYPE_CHECKING or sys.platform == "linux"
 
 
 EventResult: TypeAlias = "list[tuple[int, int]]"
-
-
-@attrs.frozen(eq=False)
-class _EpollStatistics:
-    """DTO class that holds information on current epoll status.
-
-    This class can be used on any platform that supports
-    epoll functionality (e.g. Linux).
-    Trio also defines other similar classes for statistics reporting:
-    ``_WindowsStatistics`` and ``_KqueueStatistics``.
-    They are similar in function but some fields differ.
-    All of them have a ``backend`` attribute.
-    The statistics class best suited for the runtime platform is
-    imported as the ``IOStatistics`` type. See ``trio._core._run``.
-
-    .. attribute:: tasks_waiting_read
-
-       Number of tasks waiting on read.
-
-    .. attribute:: tasks_waiting_write
-
-       Number of tasks waiting on write.
-
-    .. attribute:: backend
-
-       This attribute holds a string value that corresponds to the statistics type.
-       This class has ``backend == "epoll"``.
-       Use ``backend`` attribute to distinguish statistics types at runtime.
-    """
-
-    tasks_waiting_read: int
-    tasks_waiting_write: int
-    backend: Literal["epoll"] = attrs.field(init=False, default="epoll")
 
 
 # Some facts about epoll
