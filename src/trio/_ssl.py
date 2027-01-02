@@ -231,7 +231,7 @@ class NeedHandshakeError(Exception):
 
 
 class _Once:
-    __slots__ = ("_afn", "_args", "_done", "started")
+    __slots__ = ("_afn", "_args", "_done", "_ok", "started")
 
     def __init__(
         self,
@@ -242,20 +242,33 @@ class _Once:
         self._args = args
         self.started = False
         self._done = _sync.Event()
+        # Set once the attempt has finished successfully. A failed or cancelled
+        # attempt leaves this False while still setting ``_done``, so ``done``
+        # keeps meaning "the handshake succeeded".
+        self._ok = False
 
     async def ensure(self, *, checkpoint: bool) -> None:
         if not self.started:
             self.started = True
-            await self._afn(*self._args)
-            self._done.set()
-        elif not checkpoint and self._done.is_set():
-            return
+            try:
+                await self._afn(*self._args)
+                self._ok = True
+            finally:
+                # Wake the tasks waiting for this attempt even when it raised or
+                # was cancelled, so they do not park here forever.
+                self._done.set()
         else:
-            await self._done.wait()
+            if checkpoint or not self._done.is_set():
+                await self._done.wait()
+            if not self._ok:
+                # _do_handshake marks the stream broken when the attempt fails,
+                # so a waiter reports the same error a task started after the
+                # failure would get from _check_status().
+                raise trio.BrokenResourceError
 
     @property
     def done(self) -> bool:
-        return bool(self._done.is_set())
+        return self._ok
 
 
 _State = _Enum("_State", ["OK", "BROKEN", "CLOSED"])
@@ -671,7 +684,8 @@ class SSLStream(Stream, Generic[T_Stream]):
         talking to them – then you can call this method.
 
         If the initial handshake is already in progress in another task, this
-        waits for it to complete and then returns.
+        waits for it to finish and then returns, even if it failed or was
+        cancelled; the stream reports that on the next operation.
 
         If the initial handshake has already completed, this returns
         immediately without doing anything (except executing a checkpoint).

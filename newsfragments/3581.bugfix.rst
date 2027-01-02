@@ -1,0 +1,4 @@
+Fixed a hang in :class:`~trio.SSLStream` when a task was waiting for the
+lazy TLS handshake and the task performing that handshake failed or was
+cancelled. The waiting task is now woken up instead of blocking forever;
+the stream is broken by then, so it reports :exc:`~trio.BrokenResourceError`.
