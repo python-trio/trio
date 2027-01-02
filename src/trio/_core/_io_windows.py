@@ -5,13 +5,13 @@ import itertools
 import socket
 import sys
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, TypeVar, cast
+from typing import TYPE_CHECKING, Protocol, TypeAlias, TypeVar, cast
 
 import attrs
 from outcome import Value
 
 from .. import _core
-from ._io_common import wake_all
+from ._io_common import _WindowsStatistics, wake_all
 from ._run import _public
 from ._windows_cffi import (
     INVALID_HANDLE_VALUE,
@@ -289,16 +289,6 @@ class AFDGroup:
 
 
 assert not TYPE_CHECKING or sys.platform == "win32"
-
-
-@attrs.frozen(eq=False)
-class _WindowsStatistics:
-    tasks_waiting_read: int
-    tasks_waiting_write: int
-    tasks_waiting_overlapped: int
-    completion_key_monitors: int
-    backend: Literal["windows"] = attrs.field(init=False, default="windows")
-
 
 # Maximum number of events to dequeue from the completion port on each pass
 # through the run loop. Somewhat arbitrary. Should be large enough to collect

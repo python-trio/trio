@@ -12,7 +12,8 @@ T = TypeVar("T")
 
 
 @final
-class _NoValue: ...
+class _NoValue:
+    """Sentinel class object, representing not having a value."""
 
 
 @final

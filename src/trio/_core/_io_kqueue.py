@@ -4,12 +4,13 @@ import errno
 import select
 import sys
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Literal, TypeAlias
+from typing import TYPE_CHECKING, TypeAlias
 
 import attrs
 import outcome
 
 from .. import _core
+from ._io_common import _KqueueStatistics
 from ._run import _public
 from ._wakeup_socketpair import WakeupSocketpair
 
@@ -22,13 +23,6 @@ if TYPE_CHECKING:
 assert not TYPE_CHECKING or (sys.platform != "linux" and sys.platform != "win32")
 
 EventResult: TypeAlias = "list[select.kevent]"
-
-
-@attrs.frozen(eq=False)
-class _KqueueStatistics:
-    tasks_waiting: int
-    monitors: int
-    backend: Literal["kqueue"] = attrs.field(init=False, default="kqueue")
 
 
 @attrs.define(eq=False)

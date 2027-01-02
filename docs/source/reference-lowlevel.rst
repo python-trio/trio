@@ -481,7 +481,6 @@ Wait queue abstraction
 
 .. autoclass:: ParkingLot
    :members:
-   :undoc-members:
 
 .. autoclass:: ParkingLotStatistics
    :members:
@@ -607,12 +606,7 @@ Task API
 
 .. autofunction:: current_task()
 
-.. class:: Task()
-
-   A :class:`Task` object represents a concurrent "thread" of
-   execution. It has no public constructor; Trio internally creates a
-   :class:`Task` object for each call to ``nursery.start(...)`` or
-   ``nursery.start_soon(...)``.
+.. autoclass:: Task()
 
    Its public members are mostly useful for introspection and
    debugging:

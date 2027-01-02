@@ -120,14 +120,19 @@ class Event:
 
 
 class _HasAcquireRelease(Protocol):
-    """Only classes with acquire() and release() can use the mixin's implementations."""
+    async def acquire(self) -> object:
+        """Acquire the resource."""
 
-    async def acquire(self) -> object: ...
-
-    def release(self) -> object: ...
+    def release(self) -> object:
+        """Release the resource."""
 
 
 class AsyncContextManagerMixin:
+    """Makes a class an async context manager.
+
+    Subclasses should implement ``acquire`` and ``release``.
+    """
+
     @enable_ki_protection
     async def __aenter__(self: _HasAcquireRelease) -> None:
         await self.acquire()

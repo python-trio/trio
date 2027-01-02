@@ -146,6 +146,9 @@ class ParkingLot:
     the number of parked tasks, and ``if parking_lot: ...`` to check whether
     there are any parked tasks.
 
+    .. attribute:: broken_by
+
+       This stores which tasks have called `trio.lowlevel.ParkingLot.break_lot`.
     """
 
     # {task: None}, we just want a deque where we can quickly delete random

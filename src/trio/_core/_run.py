@@ -76,6 +76,8 @@ if TYPE_CHECKING:
     # for some strange reason Sphinx works with outcome.Outcome, but not Outcome, in
     # start_guest_run. Same with types.FrameType in iter_await_frames
 
+    from ._io_common import _EpollStatistics, _KqueueStatistics, _WindowsStatistics
+
     PosArgT = TypeVarTuple("PosArgT")
     StatusT = TypeVar("StatusT", default=None)
     StatusT_contra = TypeVar("StatusT_contra", contravariant=True, default=None)
@@ -1483,6 +1485,13 @@ class Nursery(metaclass=NoPublicConstructor):
 @final
 @attrs.define(eq=False, repr=False)
 class Task(metaclass=NoPublicConstructor):  # type: ignore[explicit-any]
+    """A :class:`Task` object represents a concurrent "thread" of execution.
+
+    It has no public constructor; Trio internally creates a :class:`Task`
+    object for each call to ``nursery.start(...)`` or
+    ``nursery.start_soon(...)``.
+    """
+
     _parent_nursery: Nursery | None
     coro: types.CoroutineType[Any, Outcome[object], Any]  # type: ignore[explicit-any]
     _runner: Runner
@@ -1703,7 +1712,7 @@ class RunStatistics:
     tasks_living: int
     tasks_runnable: int
     seconds_to_next_deadline: float
-    io_statistics: IOStatistics
+    io_statistics: _EpollStatistics | _WindowsStatistics | _KqueueStatistics
     run_sync_soon_queue_size: int
 
 
@@ -3104,7 +3113,6 @@ if sys.platform == "win32":
     from ._io_windows import (
         EventResult as EventResult,
         WindowsIOManager as TheIOManager,
-        _WindowsStatistics as IOStatistics,
     )
 elif (
     sys.platform == "linux"
@@ -3115,14 +3123,12 @@ elif (
     from ._io_epoll import (
         EpollIOManager as TheIOManager,
         EventResult as EventResult,
-        _EpollStatistics as IOStatistics,
     )
 elif TYPE_CHECKING or hasattr(select, "kqueue"):
     from ._generated_io_kqueue import *
     from ._io_kqueue import (
         EventResult as EventResult,
         KqueueIOManager as TheIOManager,
-        _KqueueStatistics as IOStatistics,
     )
 else:  # pragma: no cover
     _patchers = sorted({"eventlet", "gevent"}.intersection(sys.modules))

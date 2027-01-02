@@ -187,11 +187,14 @@ class FdStream(Stream):
             return data
 
     def close(self) -> None:
+        """Close the wrapped file descriptor."""
         self._fd_holder.close()
 
     async def aclose(self) -> None:
+        """Close the wrapped file descriptor, but asynchronously."""
         self.close()
         await trio.lowlevel.checkpoint()
 
     def fileno(self) -> int:
+        """Get the wrapped file descriptor."""
         return self._fd_holder.fd
